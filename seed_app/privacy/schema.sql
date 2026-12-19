@@ -11,7 +11,8 @@ CREATE TABLE IF NOT EXISTS accounts (
     user_id TEXT NULL,
     pw_salt BLOB NOT NULL,
     pw_hash BLOB NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    disabled INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
@@ -78,7 +79,7 @@ CREATE TABLE IF NOT EXISTS consent_events (
     ts TEXT NOT NULL,
     actor TEXT NOT NULL,
     actor_role TEXT NOT NULL,
-    channel TEXT NOT NULL CHECK(channel IN ('customer_ui', 'api', 'dpo_on_behalf', 'seed_demo')),
+    channel TEXT NOT NULL CHECK(channel IN ('customer_ui', 'api', 'dpo_on_behalf', 'seed_demo', 'erasure')),
     policy_version TEXT NOT NULL,
     purpose_text_hash TEXT NOT NULL,
     audit_seq INTEGER NOT NULL REFERENCES audit_log(seq)
@@ -174,4 +175,186 @@ CREATE TRIGGER IF NOT EXISTS trg_discovery_findings_no_delete
 BEFORE DELETE ON discovery_findings
 BEGIN
     SELECT RAISE(ABORT, 'discovery_findings is append-only');
+END;
+
+CREATE TABLE IF NOT EXISTS erasure_plans (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id TEXT NOT NULL,
+    mode TEXT NOT NULL CHECK(mode IN ('erase', 'anonymise')),
+    trigger TEXT NOT NULL CHECK(trigger IN ('on_demand', 'retention')),
+    requested_by TEXT NOT NULL,
+    requested_role TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    discovery_run_id INTEGER NOT NULL REFERENCES discovery_runs(id),
+    plan_hash TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    audit_seq INTEGER REFERENCES audit_log(seq)
+);
+
+CREATE INDEX IF NOT EXISTS idx_erasure_plans_user ON erasure_plans(user_id);
+
+CREATE TRIGGER IF NOT EXISTS trg_erasure_plans_no_update
+BEFORE UPDATE ON erasure_plans
+BEGIN
+    SELECT RAISE(ABORT, 'erasure_plans is append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_erasure_plans_no_delete
+BEFORE DELETE ON erasure_plans
+BEGIN
+    SELECT RAISE(ABORT, 'erasure_plans is append-only');
+END;
+
+CREATE TABLE IF NOT EXISTS erasure_plan_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    plan_id INTEGER NOT NULL REFERENCES erasure_plans(id),
+    layer TEXT NOT NULL,
+    location TEXT NOT NULL,
+    locator TEXT NOT NULL,
+    category TEXT NOT NULL CHECK(category IN ('deleted', 'anonymised', 'retained', 'inaccessible', 'review')),
+    fields TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    purpose TEXT NOT NULL,
+    content_fingerprint TEXT NOT NULL,
+    masked_sample TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_erasure_plan_items_plan ON erasure_plan_items(plan_id);
+
+CREATE TRIGGER IF NOT EXISTS trg_erasure_plan_items_no_update
+BEFORE UPDATE ON erasure_plan_items
+BEGIN
+    SELECT RAISE(ABORT, 'erasure_plan_items is append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_erasure_plan_items_no_delete
+BEFORE DELETE ON erasure_plan_items
+BEGIN
+    SELECT RAISE(ABORT, 'erasure_plan_items is append-only');
+END;
+
+CREATE TABLE IF NOT EXISTS erasure_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    plan_id INTEGER NOT NULL UNIQUE REFERENCES erasure_plans(id),
+    user_id TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    finished_at TEXT NULL,
+    status TEXT NOT NULL CHECK(status IN ('running', 'completed', 'completed_with_exceptions', 'partial', 'failed')),
+    executed_by TEXT NOT NULL,
+    executed_role TEXT NOT NULL,
+    collateral_check TEXT NULL,
+    integrity_check TEXT NULL,
+    verification TEXT NULL,
+    certificate_id INTEGER NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_erasure_runs_one_running_per_user
+ON erasure_runs(user_id) WHERE status = 'running';
+
+CREATE TRIGGER IF NOT EXISTS trg_erasure_runs_no_delete
+BEFORE DELETE ON erasure_runs
+BEGIN
+    SELECT RAISE(ABORT, 'erasure_runs cannot be deleted');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_erasure_runs_restricted_update
+BEFORE UPDATE ON erasure_runs
+BEGIN
+    SELECT CASE
+        WHEN OLD.status IN ('completed', 'completed_with_exceptions')
+            THEN RAISE(ABORT, 'completed erasure_runs cannot be modified')
+        WHEN OLD.id != NEW.id
+            OR OLD.plan_id != NEW.plan_id
+            OR OLD.user_id != NEW.user_id
+            OR OLD.started_at != NEW.started_at
+            OR OLD.executed_by != NEW.executed_by
+            OR OLD.executed_role != NEW.executed_role
+            THEN RAISE(ABORT, 'immutable erasure_runs column cannot be modified')
+    END;
+END;
+
+CREATE TABLE IF NOT EXISTS erasure_steps (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id INTEGER NOT NULL REFERENCES erasure_runs(id),
+    item_id INTEGER NOT NULL REFERENCES erasure_plan_items(id),
+    status TEXT NOT NULL CHECK(status IN ('done', 'skipped', 'failed')),
+    detail TEXT NOT NULL,
+    records_affected INTEGER NOT NULL DEFAULT 0,
+    ts TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_erasure_steps_run ON erasure_steps(run_id);
+
+CREATE TRIGGER IF NOT EXISTS trg_erasure_steps_no_update
+BEFORE UPDATE ON erasure_steps
+BEGIN
+    SELECT RAISE(ABORT, 'erasure_steps is append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_erasure_steps_no_delete
+BEFORE DELETE ON erasure_steps
+BEGIN
+    SELECT RAISE(ABORT, 'erasure_steps is append-only');
+END;
+
+CREATE TABLE IF NOT EXISTS identifier_digests (
+    run_id INTEGER NOT NULL REFERENCES erasure_runs(id),
+    kind TEXT NOT NULL CHECK(kind IN ('phone', 'email')),
+    digest TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_identifier_digests_run ON identifier_digests(run_id);
+
+CREATE TRIGGER IF NOT EXISTS trg_identifier_digests_no_update
+BEFORE UPDATE ON identifier_digests
+BEGIN
+    SELECT RAISE(ABORT, 'identifier_digests is append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_identifier_digests_no_delete
+BEFORE DELETE ON identifier_digests
+BEGIN
+    SELECT RAISE(ABORT, 'identifier_digests is append-only');
+END;
+
+CREATE TABLE IF NOT EXISTS erasure_certificates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id INTEGER NOT NULL UNIQUE REFERENCES erasure_runs(id),
+    user_id TEXT NOT NULL,
+    issued_at TEXT NOT NULL,
+    body TEXT NOT NULL,
+    body_hash TEXT NOT NULL,
+    signature TEXT NOT NULL,
+    audit_seq INTEGER NOT NULL REFERENCES audit_log(seq)
+);
+
+CREATE TRIGGER IF NOT EXISTS trg_erasure_certificates_no_update
+BEFORE UPDATE ON erasure_certificates
+BEGIN
+    SELECT RAISE(ABORT, 'erasure_certificates is append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_erasure_certificates_no_delete
+BEFORE DELETE ON erasure_certificates
+BEGIN
+    SELECT RAISE(ABORT, 'erasure_certificates is append-only');
+END;
+
+CREATE TABLE IF NOT EXISTS suppression_list (
+    user_id TEXT PRIMARY KEY,
+    erased_at TEXT NOT NULL,
+    run_id INTEGER NOT NULL REFERENCES erasure_runs(id)
+);
+
+CREATE TRIGGER IF NOT EXISTS trg_suppression_list_no_update
+BEFORE UPDATE ON suppression_list
+BEGIN
+    SELECT RAISE(ABORT, 'suppression_list is append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_suppression_list_no_delete
+BEFORE DELETE ON suppression_list
+BEGIN
+    SELECT RAISE(ABORT, 'suppression_list is append-only');
 END;

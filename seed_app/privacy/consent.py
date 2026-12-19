@@ -322,8 +322,21 @@ def check(user_id: str, purpose_id: str) -> dict:
             """,
             (user_id, purpose_id),
         ).fetchone()
+        suppressed = conn.execute(
+            "SELECT 1 FROM suppression_list WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
     finally:
         conn.close()
+
+    if p_row["consent_based"] and suppressed is not None:
+        return {
+            "allowed": False,
+            "status": "erased",
+            "event_id": cur["last_event_id"] if cur is not None else None,
+            "audit_seq": cur["audit_seq"] if cur is not None else None,
+            "reason": "User data has been erased.",
+        }
 
     if p_row["min_age"] is not None:
         dob = _get_user_dob(user_id)
@@ -467,6 +480,17 @@ def record_change(
     dob = _get_user_dob(user_id)
     if dob is None:
         return 404, {"error": "user_not_found", "message": "User not found."}
+
+    if action == "grant":
+        conn_sup = db.get_connection()
+        try:
+            sup = conn_sup.execute(
+                "SELECT 1 FROM suppression_list WHERE user_id = ?", (user_id,)
+            ).fetchone()
+        finally:
+            conn_sup.close()
+        if sup is not None:
+            return 409, {"error": "already_erased", "message": "User data has been erased."}
 
     if action == "grant" and purpose["min_age"] is not None:
         if _compute_age(dob, clock.now()) < purpose["min_age"]:

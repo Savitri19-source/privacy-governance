@@ -1,11 +1,12 @@
 """HTTP request dispatch hook, RBAC enforcement, and governance API handlers."""
 
+import html
 import json
 import os
 import traceback
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import audit, auth, clock, config, consent, db, discovery, guidance
+from . import audit, auth, clock, config, consent, db, discovery, erasure, guidance
 
 STATIC_DIR = os.path.join(config.PRIVACY_DIR, "static")
 STATIC_WHITELIST = {
@@ -13,6 +14,8 @@ STATIC_WHITELIST = {
     "consent.css": "text/css; charset=utf-8",
     "lineage.js": "application/javascript; charset=utf-8",
     "lineage.css": "text/css; charset=utf-8",
+    "erasure.js": "application/javascript; charset=utf-8",
+    "erasure.css": "text/css; charset=utf-8",
 }
 
 
@@ -302,6 +305,9 @@ def _handle_governance(handler, method: str, path: str, query_str: str, caller: 
     if path.startswith("/api/governance/lineage/"):
         return _handle_lineage(handler, method, path, query_str, caller)
 
+    if path.startswith("/api/governance/erasure/"):
+        return _handle_erasure(handler, method, path, query_str, caller)
+
     return False
 
 
@@ -557,6 +563,290 @@ def _handle_consent(handler, method: str, path: str, query_str: str, caller: dic
     return False
 
 
+def _handle_erasure(handler, method: str, path: str, query_str: str, caller: dict) -> bool:
+    if not caller["authenticated"]:
+        _send_json(handler, 401, {"error": "authentication required"})
+        return True
+    if caller["role"] not in ("customer", "dpo", "admin"):
+        _send_json(handler, 403, {"error": "forbidden"})
+        return True
+
+    parts = [unquote(seg) for seg in path.strip("/").split("/") if seg]
+
+    if path == "/api/governance/erasure/plan" and method == "POST":
+        body, err_code, err = _read_json_body(handler)
+        if err:
+            _send_json(handler, err_code, {"error": err})
+            return True
+        if set(body.keys()) - {"user_id", "mode"}:
+            _send_json(handler, 400, {"error": "unknown field in request body"})
+            return True
+        user_id = body.get("user_id")
+        mode = body.get("mode")
+        if not isinstance(user_id, str) or not config.USER_ID_PATTERN.match(user_id):
+            _send_json(handler, 400, {"error": "invalid user_id"})
+            return True
+        if not isinstance(mode, str) or mode not in ("erase", "anonymise"):
+            _send_json(handler, 400, {"error": "mode must be 'erase' or 'anonymise'"})
+            return True
+        if caller["role"] == "customer" and caller["user_id"] != user_id:
+            _send_json(handler, 403, {"error": "forbidden"})
+            return True
+        if not consent.user_exists(user_id):
+            _send_json(handler, 404, {"error": "user not found"})
+            return True
+        status_code, resp = erasure.plan(
+            user_id=user_id,
+            mode=mode,
+            actor=caller["actor"],
+            actor_role=caller["role"],
+            trigger="on_demand",
+        )
+        _send_json(handler, status_code, resp)
+        return True
+
+    if len(parts) == 5 and parts[:4] == ["api", "governance", "erasure", "plans"] and method == "GET":
+        try:
+            plan_id = int(parts[4])
+        except ValueError:
+            _send_json(handler, 400, {"error": "invalid plan_id"})
+            return True
+        plan_obj = erasure.get_plan(plan_id)
+        if plan_obj is None:
+            _send_json(handler, 404, {"error": "plan not found"})
+            return True
+        if caller["role"] == "customer" and caller["user_id"] != plan_obj["user_id"]:
+            _send_json(handler, 403, {"error": "forbidden"})
+            return True
+        _send_json(handler, 200, plan_obj)
+        return True
+
+    if path == "/api/governance/erasure/execute" and method == "POST":
+        body, err_code, err = _read_json_body(handler)
+        if err:
+            _send_json(handler, err_code, {"error": err})
+            return True
+        if set(body.keys()) - {"plan_id", "confirm", "password"}:
+            _send_json(handler, 400, {"error": "unknown field in request body"})
+            return True
+        plan_id = body.get("plan_id")
+        confirm = body.get("confirm")
+        password = body.get("password")
+        if isinstance(plan_id, bool) or not isinstance(plan_id, int):
+            _send_json(handler, 400, {"error": "plan_id must be an integer"})
+            return True
+        if not isinstance(confirm, str) or not isinstance(password, str):
+            _send_json(handler, 400, {"error": "confirm and password must be strings"})
+            return True
+        status_code, resp = erasure.execute(
+            plan_id=plan_id,
+            actor=caller["actor"],
+            actor_role=caller["role"],
+            caller_user_id=caller["user_id"],
+            confirm=confirm,
+            password=password,
+        )
+        _send_json(handler, status_code, resp)
+        return True
+
+    if path == "/api/governance/erasure/runs" and method == "GET":
+        qs = parse_qs(query_str, keep_blank_values=False)
+        req_uid = qs.get("user_id", [None])[0]
+        if req_uid is not None and not config.USER_ID_PATTERN.match(req_uid):
+            _send_json(handler, 400, {"error": "invalid user_id"})
+            return True
+        if caller["role"] == "customer":
+            if req_uid is not None and req_uid != caller["user_id"]:
+                _send_json(handler, 403, {"error": "forbidden"})
+                return True
+            req_uid = caller["user_id"]
+        runs = erasure.list_runs(user_id=req_uid)
+        _send_json(handler, 200, {"runs": runs, "count": len(runs)})
+        return True
+
+    if len(parts) == 5 and parts[:4] == ["api", "governance", "erasure", "runs"] and method == "GET":
+        try:
+            run_id = int(parts[4])
+        except ValueError:
+            _send_json(handler, 400, {"error": "invalid run_id"})
+            return True
+        run_obj = erasure.get_run_detail(run_id)
+        if run_obj is None:
+            _send_json(handler, 404, {"error": "run not found"})
+            return True
+        if caller["role"] == "customer" and caller["user_id"] != run_obj["user_id"]:
+            _send_json(handler, 403, {"error": "forbidden"})
+            return True
+        _send_json(handler, 200, run_obj)
+        return True
+
+    if path == "/api/governance/erasure/history" and method == "GET":
+        if caller["role"] not in ("dpo", "admin"):
+            _send_json(handler, 403, {"error": "forbidden"})
+            return True
+        runs = erasure.list_runs(user_id=None, limit=100)
+        _send_json(handler, 200, {"runs": runs, "count": len(runs)})
+        return True
+
+    if len(parts) == 5 and parts[:4] == ["api", "governance", "erasure", "certificates"] and method == "GET":
+        try:
+            cert_id = int(parts[4])
+        except ValueError:
+            _send_json(handler, 400, {"error": "invalid certificate_id"})
+            return True
+        cert = erasure.get_certificate(cert_id)
+        if cert is None:
+            _send_json(handler, 404, {"error": "certificate not found"})
+            return True
+        if caller["role"] == "customer" and caller["user_id"] != cert["user_id"]:
+            _send_json(handler, 403, {"error": "forbidden"})
+            return True
+        _send_json(handler, 200, cert)
+        return True
+
+    if (
+        len(parts) == 6
+        and parts[:4] == ["api", "governance", "erasure", "certificates"]
+        and parts[5] == "verify"
+        and method == "POST"
+    ):
+        try:
+            cert_id = int(parts[4])
+        except ValueError:
+            _send_json(handler, 400, {"error": "invalid certificate_id"})
+            return True
+        cert = erasure.get_certificate(cert_id)
+        if cert is None:
+            _send_json(handler, 404, {"error": "certificate not found"})
+            return True
+        if caller["role"] == "customer" and caller["user_id"] != cert["user_id"]:
+            _send_json(handler, 403, {"error": "forbidden"})
+            return True
+        res = erasure.verify_certificate(cert_id)
+        _send_json(handler, 200, res)
+        return True
+
+    return False
+
+
+def _handle_certificate_html(handler, path: str, caller: dict) -> bool:
+    parts = [unquote(seg) for seg in path.strip("/").split("/") if seg]
+    if len(parts) != 3 or parts[:2] != ["erasure", "certificate"]:
+        return False
+    if not caller["authenticated"]:
+        _send_json(handler, 401, {"error": "authentication required"})
+        return True
+    if caller["role"] not in ("customer", "dpo", "admin"):
+        _send_json(handler, 403, {"error": "forbidden"})
+        return True
+    try:
+        cert_id = int(parts[2])
+    except ValueError:
+        _send_json(handler, 400, {"error": "invalid certificate_id"})
+        return True
+    cert = erasure.get_certificate(cert_id)
+    if cert is None:
+        _send_json(handler, 404, {"error": "certificate not found"})
+        return True
+    if caller["role"] == "customer" and caller["user_id"] != cert["user_id"]:
+        _send_json(handler, 403, {"error": "forbidden"})
+        return True
+
+    b = cert["body"]
+    e = html.escape
+
+    def render_cat_rows(cat_name: str, rows: list[dict]) -> str:
+        if not rows:
+            return f"<tr><td colspan='5'>No {e(cat_name)} items.</td></tr>"
+        out_rows = []
+        for r in rows:
+            fields_str = ", ".join(str(x) for x in r.get("fields", []))
+            out_rows.append(
+                "<tr>"
+                f"<td>{e(str(r.get('layer', '')))}</td>"
+                f"<td><code>{e(str(r.get('location', '')))}</code></td>"
+                f"<td>{e(str(r.get('records', 0)))}</td>"
+                f"<td><code>{e(fields_str)}</code></td>"
+                f"<td>{e(str(r.get('reason', '')))}</td>"
+                "</tr>"
+            )
+        return "".join(out_rows)
+
+    cat_sections = []
+    for cat_key, cat_title in (
+        ("deleted", "Deleted"),
+        ("anonymised", "Anonymised"),
+        ("retained", "Retained"),
+        ("inaccessible", "Inaccessible"),
+    ):
+        rows = b.get("categories", {}).get(cat_key, [])
+        cat_sections.append(
+            f"<h2>{e(cat_title)}</h2>"
+            "<table><thead><tr><th>Layer</th><th>Location</th><th>Records</th><th>Fields</th><th>Reason</th></tr></thead>"
+            f"<tbody>{render_cat_rows(cat_title, rows)}</tbody></table>"
+        )
+
+    review_rows = b.get("review_items", [])
+    if review_rows:
+        rev_html = "".join(
+            "<tr>"
+            f"<td>{e(str(r.get('layer', '')))}</td>"
+            f"<td><code>{e(str(r.get('location', '')))}</code></td>"
+            f"<td>{e(str(r.get('note', 'not erased: needs human review')))}</td>"
+            f"<td>{e(str(r.get('reason', '')))}</td>"
+            "</tr>"
+            for r in review_rows
+        )
+    else:
+        rev_html = "<tr><td colspan='4'>None.</td></tr>"
+
+    lims_html = "".join(
+        f"<li><strong>{e(str(l.get('title', '')))}:</strong> {e(str(l.get('description', '')))}</li>"
+        for l in b.get("limitations", [])
+    )
+
+    ver = b.get("verification", {})
+    doc = (
+        "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'>"
+        f"<title>Erasure Certificate #{e(str(cert['id']))}</title>"
+        "<link rel='stylesheet' href='/static/erasure.css'></head><body>"
+        "<main class='container cert-page'>"
+        f"<h1>Erasure Certificate #{e(str(cert['id']))}</h1>"
+        f"<p class='banner'>{e(str(b.get('disclaimer', '')))}</p>"
+        "<section class='card'>"
+        "<h2>Execution Summary</h2>"
+        "<table><tbody>"
+        f"<tr><th>User ID</th><td><code>{e(str(b.get('user_id', '')))}</code></td></tr>"
+        f"<tr><th>Mode / Trigger</th><td>{e(str(b.get('mode', '')))} / {e(str(b.get('trigger', '')))}</td></tr>"
+        f"<tr><th>Run / Plan ID</th><td>Run #{e(str(b.get('run_id', '')))} / Plan #{e(str(b.get('plan_id', '')))}</td></tr>"
+        f"<tr><th>Requested By</th><td>{e(str(b.get('requested_by', '')))}</td></tr>"
+        f"<tr><th>Executed By</th><td>{e(str(b.get('executed_by', '')))}</td></tr>"
+        f"<tr><th>Started / Finished</th><td>{e(str(b.get('started_at', '')))} &rarr; {e(str(b.get('finished_at', '')))}</td></tr>"
+        f"<tr><th>Simulated Clock</th><td>{e(str(b.get('simulated_clock', False)))}</td></tr>"
+        f"<tr><th>Body SHA-256</th><td><code>{e(str(cert['body_hash']))}</code></td></tr>"
+        f"<tr><th>HMAC Signature</th><td><code>{e(str(cert['signature']))}</code></td></tr>"
+        f"<tr><th>Audit Seq / Head Hash</th><td>#{e(str(b.get('audit_seq', '')))} / <code>{e(str(b.get('audit_head_hash', '')))}</code></td></tr>"
+        f"<tr><th>Verification Passed</th><td>{e(str(ver.get('passed', False)))}</td></tr>"
+        "</tbody></table></section>"
+        f"{''.join(cat_sections)}"
+        "<section class='card'><h2>Needs Human Review (Not Erased)</h2>"
+        "<table><thead><tr><th>Layer</th><th>Location</th><th>Status</th><th>Reason</th></tr></thead>"
+        f"<tbody>{rev_html}</tbody></table></section>"
+        f"<section class='card'><h2>Limitations</h2><ul>{lims_html}</ul></section>"
+        "</main></body></html>"
+    )
+    data = doc.encode("utf-8")
+    handler.send_response(200)
+    handler.send_header("Content-Type", "text/html; charset=utf-8")
+    handler.send_header("Content-Security-Policy", "default-src 'self'")
+    handler.send_header("X-Content-Type-Options", "nosniff")
+    handler.send_header("Referrer-Policy", "no-referrer")
+    handler.send_header("Cache-Control", "no-store")
+    handler.end_headers()
+    handler.wfile.write(data)
+    return True
+
+
 def _match_seed_route(method: str, path: str) -> tuple[str, str | None] | None:
     parts = [unquote(seg) for seg in path.strip("/").split("/") if seg]
     if method == "GET":
@@ -622,6 +912,16 @@ def dispatch(handler, method: str) -> bool:
                 handler, os.path.join(STATIC_DIR, "lineage.html"), "text/html; charset=utf-8"
             )
             return True
+
+        if method == "GET" and path == "/erasure":
+            _send_static_file(
+                handler, os.path.join(STATIC_DIR, "erasure.html"), "text/html; charset=utf-8"
+            )
+            return True
+
+        if method == "GET" and path.startswith("/erasure/certificate/"):
+            caller = auth.resolve_caller(handler)
+            return _handle_certificate_html(handler, path, caller)
 
         if method == "GET" and path.startswith("/static/"):
             rel_name = path[len("/static/"):]

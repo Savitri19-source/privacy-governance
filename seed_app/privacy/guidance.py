@@ -100,10 +100,10 @@ LIMITATIONS = [
     },
     {
         "id": "weak_matches_require_review",
-        "title": "Weak matches require human review",
+        "title": "Weak matches and unregistered files require review",
         "description": (
-            "Name-only or address-only matches are classified as 'possible' and excluded "
-            "from confirmed totals; they require human review before any action."
+            "Name-only or address-only matches and unregistered or undeclared files "
+            "are listed for human review and are not modified automatically."
         ),
     },
     {
@@ -118,8 +118,41 @@ LIMITATIONS = [
         "id": "backups_and_exports_copies",
         "title": "Backups and exported copies",
         "description": (
-            "Backups and already-exported files are copies; discovery lists them, "
-            "but the tool cannot recall copies already delivered elsewhere."
+            "Backups are anonymised only where they are files under the scan roots; "
+            "offline or off-site backups are not touched. The restore guard only helps "
+            "if it is run after restores."
+        ),
+    },
+    {
+        "id": "retained_surrogate_ids",
+        "title": "Retained surrogate IDs and non-personal facts",
+        "description": (
+            "The surrogate user id, order amounts/items/status, and access/audit/consent "
+            "evidence are retained; these contain no personal attributes but could in "
+            "theory be linked to the person by someone who already knows the id."
+        ),
+    },
+    {
+        "id": "discovery_masked_evidence",
+        "title": "Discovery store holds masked excerpts only",
+        "description": (
+            "The discovery evidence store keeps masked excerpts and locators, not raw values."
+        ),
+    },
+    {
+        "id": "symmetric_certificate_signature",
+        "title": "Symmetric certificate signature",
+        "description": (
+            "Certificate signatures use a symmetric server key: they prove integrity to "
+            "the operator, not to a third party; publish the audit head hash as an anchor."
+        ),
+    },
+    {
+        "id": "technical_action_not_legal",
+        "title": "Technical action only",
+        "description": (
+            "Erasure here is a technical action; whether it satisfies any legal duty is "
+            "for the organisation's own qualified advisers."
         ),
     },
 ]

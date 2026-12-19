@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>On-Demand Data Erasure &amp; Anonymisation</title>
+  <link rel="stylesheet" href="/static/erasure.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div>
+        <h1>On-Demand Data Erasure</h1>
+        <p class="subtitle">Plan, execute, verify, and certify personal data erasure across SQLite and files</p>
+      </div>
+      <div id="user-bar" class="user-bar hidden">
+        <span id="user-identity" class="badge"></span>
+        <button id="logout-btn" type="button" class="btn">Log out</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="disclaimer-box" class="disclaimer-box" role="note"></div>
+    <div id="status-banner" class="banner hidden" role="status" aria-live="polite"></div>
+
+    <section id="login-section" class="card">
+      <h2>Sign in</h2>
+      <p class="muted">Sign in as a customer (e.g. <code>cust_402</code>) or DPO/Admin (e.g. <code>dpo1</code>, <code>admin1</code>).</p>
+      <form id="login-form" class="login-form">
+        <label for="username">Username</label>
+        <input id="username" name="username" type="text" value="dpo1" autocomplete="username" required>
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+        <button type="submit" class="btn btn-primary">Sign in</button>
+      </form>
+    </section>
+
+    <div id="workspace" class="hidden">
+      <section class="card">
+        <h2>1. Configure Erasure Plan</h2>
+        <div class="controls-grid">
+          <div id="subject-group" class="control-group">
+            <label for="subject-id">Subject User ID</label>
+            <input id="subject-id" type="text" value="user_402" placeholder="user_402">
+          </div>
+          <fieldset class="mode-fieldset">
+            <legend>Erasure Mode</legend>
+            <label class="radio-card">
+              <input type="radio" name="mode" value="erase" checked>
+              <span>
+                <strong>Erase (delete personal-only records)</strong>
+                <small>Deletes support tickets, marketing list rows, and session cache; tombstones users row and clears shipping/log/backup identifiers.</small>
+              </span>
+            </label>
+            <label class="radio-card">
+              <input type="radio" name="mode" value="anonymise">
+              <span>
+                <strong>Anonymise (keep rows, strip identifiers)</strong>
+                <small>Keeps all SQLite rows intact (redacts ticket messages, clears marketing identifiers) while stripping personal data everywhere.</small>
+              </span>
+            </label>
+          </fieldset>
+        </div>
+        <div class="actions-row">
+          <button id="preview-btn" type="button" class="btn btn-primary">Preview plan</button>
+          <span id="plan-loading" class="muted hidden">Running discovery and building plan...</span>
+        </div>
+      </section>
+
+      <section id="plan-section" class="card hidden">
+        <div class="section-head">
+          <h2>2. Plan Preview</h2>
+          <span id="plan-meta" class="muted"></span>
+        </div>
+        <div id="counts-strip" class="counts-strip"></div>
+        <div id="plan-groups"></div>
+        <div class="actions-row">
+          <button id="open-execute-btn" type="button" class="btn btn-danger">Execute erasure</button>
+        </div>
+      </section>
+
+      <section id="result-section" class="card hidden">
+        <div class="section-head">
+          <h2>3. Execution &amp; Verification</h2>
+          <span id="run-status-badge" class="badge"></span>
+        </div>
+        <h3>Execution Steps</h3>
+        <ul id="steps-list" class="steps-list"></ul>
+        <h3>Verification Checks</h3>
+        <div id="verification-grid" class="verify-grid"></div>
+        <h3>Before / After Evidence (Masked Samples)</h3>
+        <div id="evidence-panel" class="evidence-panel"></div>
+        <div id="cert-actions" class="actions-row hidden">
+          <a id="cert-html-link" class="btn btn-primary" target="_blank" rel="noopener">View Printable Certificate</a>
+          <a id="cert-json-link" class="btn" target="_blank" rel="noopener">Certificate JSON</a>
+          <button id="verify-cert-btn" type="button" class="btn">Verify certificate</button>
+        </div>
+        <pre id="verify-cert-result" class="result-box hidden" aria-live="polite"></pre>
+      </section>
+
+      <section class="card">
+        <h2>System Limitations</h2>
+        <ul id="limitations-list" class="limitations-list"></ul>
+      </section>
+    </div>
+  </main>
+
+  <div id="confirm-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-backdrop"></div>
+    <div class="modal-dialog card">
+      <h2 id="modal-title">Confirm Irreversible Erasure</h2>
+      <p class="warn-text">
+        This action permanently erases or anonymises personal data across SQLite and files.
+        No pre-erasure snapshot is kept, and the customer account will be disabled.
+      </p>
+      <form id="execute-form">
+        <label for="confirm-phrase">Type <code id="expected-phrase">ERASE user_402</code> to confirm</label>
+        <input id="confirm-phrase" type="text" autocomplete="off" required>
+        <label for="confirm-password">Re-enter your password</label>
+        <input id="confirm-password" type="password" autocomplete="current-password" required>
+        <div class="actions-row">
+          <button id="confirm-submit-btn" type="submit" class="btn btn-danger">Confirm &amp; Execute</button>
+          <button id="confirm-cancel-btn" type="button" class="btn">Cancel</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/static/erasure.js"></script>
+</body>
+</html>

@@ -127,7 +127,7 @@ def login(username: str, password: str, ip: str) -> tuple[int, dict, str | None]
     conn = db.get_connection()
     try:
         row = conn.execute(
-            "SELECT id, username, role, user_id, pw_salt, pw_hash FROM accounts WHERE username = ?",
+            "SELECT id, username, role, user_id, pw_salt, pw_hash, disabled FROM accounts WHERE username = ?",
             (username,),
         ).fetchone()
     finally:
@@ -141,6 +141,17 @@ def login(username: str, password: str, ip: str) -> tuple[int, dict, str | None]
             event_type="login_failed",
             subject_user_id=None,
             payload={"username": username, "ip": ip, "reason": "invalid_credentials"},
+        )
+        return 401, {"error": GENERIC_LOGIN_ERROR}, None
+
+    if row["disabled"]:
+        _record_failure(username, ip)
+        audit.append(
+            actor=f"{username}@{ip}",
+            actor_role="anonymous",
+            event_type="login_failed",
+            subject_user_id=row["user_id"],
+            payload={"username": username, "ip": ip, "reason": "account_disabled"},
         )
         return 401, {"error": GENERIC_LOGIN_ERROR}, None
 
@@ -247,7 +258,7 @@ def resolve_caller(handler) -> dict:
     try:
         row = conn.execute(
             """
-            SELECT s.token_hash, s.created_at, s.expires_at, a.username, a.role, a.user_id
+            SELECT s.token_hash, s.created_at, s.expires_at, a.username, a.role, a.user_id, a.disabled
             FROM sessions s
             JOIN accounts a ON a.id = s.account_id
             WHERE s.token_hash = ?
@@ -255,6 +266,18 @@ def resolve_caller(handler) -> dict:
             (token_hash,),
         ).fetchone()
         if row is None:
+            return {
+                "actor": f"anonymous@{client_ip}",
+                "role": "anonymous",
+                "user_id": None,
+                "authenticated": False,
+                "ip": client_ip,
+            }
+
+        if row["disabled"]:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash,))
+            conn.commit()
             return {
                 "actor": f"anonymous@{client_ip}",
                 "role": "anonymous",
@@ -301,6 +324,24 @@ def resolve_caller(handler) -> dict:
         raise
     finally:
         conn.close()
+
+
+def verify_password(username: str, password: str) -> bool:
+    """Re-verify an active account's password without issuing a session."""
+    if not isinstance(username, str) or not isinstance(password, str) or not password:
+        return False
+    conn = db.get_connection()
+    try:
+        row = conn.execute(
+            "SELECT pw_salt, pw_hash, disabled FROM accounts WHERE username = ?",
+            (username,),
+        ).fetchone()
+    finally:
+        conn.close()
+    if row is None or row["disabled"]:
+        return False
+    candidate_hash = _hash_password(password, bytes(row["pw_salt"]))
+    return hmac.compare_digest(candidate_hash, bytes(row["pw_hash"]))
 
 
 def logout(handler, caller: dict) -> dict:

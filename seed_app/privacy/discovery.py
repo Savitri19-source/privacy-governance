@@ -616,9 +616,11 @@ def list_unregistered_files() -> list[dict]:
     return out
 
 
-def run_discovery(user_id: str, actor: str, actor_role: str) -> tuple[int, dict]:
+def run_discovery(
+    user_id: str, actor: str, actor_role: str, bypass_rate_limit: bool = False
+) -> tuple[int, dict]:
     """Execute read-only discovery for user_id and persist run + findings + audit atomically."""
-    if not _check_rate_limit(actor):
+    if not bypass_rate_limit and not _check_rate_limit(actor):
         return 429, {"error": "rate_limited", "message": "Too many discovery runs. Please wait."}
 
     shop_conn = _open_shop_readonly()
