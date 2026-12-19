@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Retention Policy &amp; Scheduler</title>
+  <link rel="stylesheet" href="/static/retention.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div>
+        <h1>Retention Policy &amp; Scheduler</h1>
+        <p class="subtitle">Scheduled person-level inactivity retention with simulated advance notices</p>
+      </div>
+      <div id="user-bar" class="user-bar hidden">
+        <span id="user-identity" class="badge"></span>
+        <button id="logout-btn" type="button" class="btn">Log out</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="disclaimer-box" class="disclaimer-box" role="note"></div>
+    <div id="status-banner" class="banner hidden" role="status" aria-live="polite"></div>
+
+    <section id="login-section" class="card">
+      <h2>Sign in (DPO / Admin)</h2>
+      <p class="muted">Demo accounts: <code>dpo1</code> or <code>admin1</code> (synthetic data only).</p>
+      <form id="login-form" class="login-form">
+        <label for="username">Username</label>
+        <input id="username" name="username" type="text" value="dpo1" autocomplete="username" required>
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+        <button type="submit" class="btn btn-primary">Sign in</button>
+      </form>
+    </section>
+
+    <div id="workspace" class="hidden">
+      <section id="scheduler-strip" class="card strip-bar"></section>
+
+      <section class="card">
+        <div class="section-head">
+          <h2>1. Demo Time Control</h2>
+          <span id="clock-badge" class="badge"></span>
+        </div>
+        <p id="clock-info" class="muted"></p>
+        <div class="actions-row">
+          <button id="adv-30-btn" type="button" class="btn">Advance 30 days</button>
+          <button id="adv-90-btn" type="button" class="btn">Advance 90 days</button>
+          <input id="custom-days" type="number" min="1" max="3650" value="7" aria-label="Custom days">
+          <button id="adv-custom-btn" type="button" class="btn">Advance custom days</button>
+          <button id="reset-clock-btn" type="button" class="btn">Reset clock</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>2. Retention Policy</h2>
+        <p id="policy-meta" class="muted"></p>
+        <form id="policy-form" class="grid-form">
+          <label>Inactivity days <input id="pol-inactivity" type="number" min="1" max="3650" required></label>
+          <label>Notice days <input id="pol-notice" type="number" min="1" max="90" required></label>
+          <label>Action mode
+            <select id="pol-mode">
+              <option value="anonymise">anonymise</option>
+              <option value="erase">erase</option>
+            </select>
+          </label>
+          <label>Max per tick <input id="pol-max" type="number" min="1" max="50" required></label>
+          <label>Scope type
+            <select id="pol-scope-type">
+              <option value="users">users (pilot)</option>
+              <option value="all">all</option>
+            </select>
+          </label>
+          <label>User IDs (comma-separated) <input id="pol-scope-users" type="text" value="user_402"></label>
+          <label><input id="pol-enabled" type="checkbox" checked> Enabled</label>
+          <label>Ack impact count <input id="pol-ack" type="number" min="0" value="0" required></label>
+          <button type="submit" class="btn btn-primary">Save new policy version</button>
+        </form>
+      </section>
+
+      <section class="card">
+        <h2>3. Person Preview &amp; Scheduler Run</h2>
+        <div class="actions-row">
+          <input id="preview-uid" type="text" value="user_402" aria-label="Preview User ID">
+          <button id="preview-btn" type="button" class="btn">Preview user</button>
+          <button id="dry-run-btn" type="button" class="btn">Dry run</button>
+          <button id="run-now-btn" type="button" class="btn btn-primary">Run scheduler now</button>
+        </div>
+        <pre id="preview-result" class="result-box hidden"></pre>
+        <pre id="run-result" class="result-box hidden"></pre>
+      </section>
+
+      <section class="card">
+        <h2>4. Retention Schedules &amp; Events</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th><th>User</th><th>Status</th><th>Last Activity</th><th>Expires</th><th>Execute At</th><th>Mode</th><th>Links</th>
+              </tr>
+            </thead>
+            <tbody id="schedules-body"></tbody>
+          </table>
+        </div>
+        <p id="schedules-empty" class="muted hidden">No schedules recorded yet.</p>
+        <h3>Selected Schedule Events</h3>
+        <ul id="schedule-events-list" class="events-list"></ul>
+      </section>
+
+      <section class="card">
+        <div class="section-head">
+          <h2>5. Notification Outbox</h2>
+          <span class="badge warn-badge">SIMULATED - nothing is sent</span>
+        </div>
+        <div id="outbox-list" class="outbox-list"></div>
+        <p id="outbox-empty" class="muted hidden">No simulated notifications queued yet.</p>
+      </section>
+
+      <section class="card">
+        <h2>6. Legal / DPO Holds</h2>
+        <form id="hold-form" class="actions-row">
+          <input id="hold-uid" type="text" value="user_402" placeholder="user_402" required>
+          <input id="hold-reason" type="text" placeholder="Reason (5..200 chars)" required>
+          <button id="place-hold-btn" type="submit" class="btn">Place hold</button>
+          <button id="release-hold-btn" type="button" class="btn">Release hold</button>
+        </form>
+        <ul id="holds-list" class="events-list"></ul>
+      </section>
+    </div>
+  </main>
+
+  <footer class="container footer">
+    <h2>System Limitations</h2>
+    <ul id="limitations-list"></ul>
+  </footer>
+
+  <script src="/static/retention.js"></script>
+</body>
+</html>

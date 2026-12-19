@@ -155,6 +155,55 @@ LIMITATIONS = [
             "for the organisation's own qualified advisers."
         ),
     },
+    {
+        "id": "simulated_retention_notices",
+        "title": "Retention notices are simulated",
+        "description": (
+            "Notices are SIMULATED: nothing is sent by email or SMS. A real system must send "
+            "post-erasure confirmation to a contact captured before erasure and not keep it "
+            "afterwards; here only masked contact strings are stored."
+        ),
+    },
+    {
+        "id": "activity_signal_scope",
+        "title": "Activity derived from shop records only",
+        "description": (
+            "Activity is derived only from the shop's own order and ticket records "
+            "(and 'keep' actions); other signals such as logins or app usage are not considered."
+        ),
+    },
+    {
+        "id": "in_process_scheduler_limits",
+        "title": "In-process scheduler only",
+        "description": (
+            "The scheduler runs only while the app process is running (no OS-level job). "
+            "Missed ticks are caught up at the next tick, but the notice period is always honoured."
+        ),
+    },
+    {
+        "id": "demo_clock_simulation_flag",
+        "title": "Demo clock simulation",
+        "description": (
+            "The demo clock changes the scheduler's idea of time only; actions taken while it "
+            "is advanced are flagged 'simulated' in the evidence, and a real deployment must never advance it."
+        ),
+    },
+    {
+        "id": "person_level_retention_only",
+        "title": "Person-level retention only",
+        "description": (
+            "Only person-level retention is implemented; record-level retention (for example, "
+            "old log lines or old analytics events for active customers) is not."
+        ),
+    },
+    {
+        "id": "retention_period_advisory",
+        "title": "Retention periods require qualified advice",
+        "description": (
+            "Whether a retention period or notice is appropriate for any organisation is a "
+            "decision for its own qualified advisers."
+        ),
+    },
 ]
 
 

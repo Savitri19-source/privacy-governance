@@ -19,6 +19,10 @@
   var historyEmpty = document.getElementById("history-empty");
   var demoSmsBtn = document.getElementById("demo-sms-btn");
   var demoSmsResult = document.getElementById("demo-sms-result");
+  var retentionStatusText = document.getElementById("retention-status-text");
+  var retentionNoticesWrap = document.getElementById("retention-notices-wrap");
+  var retentionNoticesList = document.getElementById("retention-notices-list");
+  var keepAccountBtn = document.getElementById("keep-account-btn");
   var disclaimerText = document.getElementById("disclaimer-text");
 
   function showBanner(msg, kind) {
@@ -191,6 +195,38 @@
     });
   }
 
+  function loadRetentionStatus() {
+    if (!state.userId) return;
+    var url = state.role === "customer"
+      ? "/api/governance/retention/me"
+      : "/api/governance/retention/me?user_id=" + encodeURIComponent(state.userId);
+    apiFetch(url).then(function (res) {
+      if (!res.ok) {
+        retentionStatusText.textContent = "Retention status unavailable.";
+        return;
+      }
+      var d = res.data;
+      var msg = "Last activity: " + d.last_activity_at + " | Scheduled expiry: " + d.expires_at;
+      if (d.held) {
+        msg += " | " + (d.hold_message || "Your account is currently paused from automatic deletion.");
+      } else if (d.schedule_status) {
+        msg += " | Status: " + d.schedule_status + (d.execute_at ? " (scheduled for " + d.execute_at + ")" : "");
+      }
+      retentionStatusText.textContent = msg;
+      retentionNoticesList.textContent = "";
+      if (d.notices && d.notices.length > 0) {
+        retentionNoticesWrap.classList.remove("hidden");
+        d.notices.forEach(function (n) {
+          var li = document.createElement("li");
+          li.textContent = "[SIMULATED - " + n.channel + "] " + n.subject + " (" + n.created_at.slice(0, 10) + ")";
+          retentionNoticesList.appendChild(li);
+        });
+      } else {
+        retentionNoticesWrap.classList.add("hidden");
+      }
+    });
+  }
+
   function setLoggedIn(me) {
     state.actor = me.actor;
     state.role = me.role;
@@ -200,6 +236,7 @@
     dashboard.classList.remove("hidden");
     userBar.classList.remove("hidden");
     loadUserData();
+    loadRetentionStatus();
   }
 
   function setLoggedOut() {
@@ -257,6 +294,24 @@
       demoSmsResult.textContent = "HTTP " + res.status + "\n" + JSON.stringify(res.data, null, 2);
     }).catch(function () {
       demoSmsResult.textContent = "Network error.";
+    });
+  });
+
+  keepAccountBtn.addEventListener("click", function () {
+    clearBanner();
+    apiFetch("/api/governance/retention/keep", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({})
+    }).then(function (res) {
+      if (!res.ok) {
+        showBanner(res.data.message || res.data.error || "Could not keep account.", "error");
+        return;
+      }
+      showBanner(res.data.changed ? "Account marked active; any scheduled retention was cancelled." : "Account already marked active today.", "ok");
+      loadRetentionStatus();
+    }).catch(function () {
+      showBanner("Network error while keeping account.", "error");
     });
   });
 

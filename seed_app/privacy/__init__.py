@@ -1,6 +1,8 @@
 """Drop-in privacy governance engine for the PS6 seed app."""
 
-from . import auth, consent, db, discovery, erasure, hooks, identity, policy, restore, verify
+import os
+
+from . import auth, consent, db, discovery, erasure, hooks, identity, notifications, policy, restore, retention, scheduler, verify
 
 
 def init() -> None:
@@ -8,6 +10,21 @@ def init() -> None:
     db.init_db()
     auth.seed_demo_accounts()
     consent.seed_purposes_and_registry()
+    if os.environ.get("PG_SCHEDULER", "1") != "0":
+        scheduler.start()
 
 
-__all__ = ["init", "hooks", "consent", "discovery", "identity", "erasure", "policy", "verify", "restore"]
+__all__ = [
+    "init",
+    "hooks",
+    "consent",
+    "discovery",
+    "identity",
+    "erasure",
+    "policy",
+    "verify",
+    "restore",
+    "retention",
+    "notifications",
+    "scheduler",
+]

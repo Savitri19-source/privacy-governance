@@ -153,3 +153,70 @@
   2. Distinguish `observed` (solid, evidence at both ends) from `declared` (dashed, `evidence_count=0`), surface unregistered files (`status='unregistered'`), and show `governance.db` tables as `retained_as_evidence: true` excluded from subject totals.
 - **Choice:** Option 2 — evidence-backed lineage + shadow-data scan + explicit governance evidence lane.
 - **Trade-off:** Slightly richer graph schema, in exchange for honest, auditable lineage.
+
+## 20. Files-First, SQL-Last Execution Order & Idempotent Resume
+- **Problem:** Erasure spans both flat files (`logs/`, `data/`) and SQLite (`shop.db` + `governance.db`), which cannot share a single filesystem-level transaction.
+- **Choice:** Capture the subject's raw identity profile in memory first, transform files one at a time via atomic temp-file write + `fsync` + `os.replace` (checking `st_size`/`st_mtime_ns` under a process lock), and commit all SQLite updates/deletes, consent withdrawals, account disabling, `suppression_list`, and `erasure_sql_committed` audit entry in one `BEGIN IMMEDIATE` cross-DB transaction (`ATTACH DATABASE` with default journal mode).
+- **Trade-off:** If a file step fails midway, the run is marked `partial` and can be safely resumed from not-done steps because every step is idempotent; SQLite remains untouched until all file steps succeed.
+
+## 21. Anonymise-In-Place Tombstone vs. Deleting `users` Row
+- **Problem:** `orders.user_id` and `tickets.user_id` have `NOT NULL REFERENCES users(id)` foreign keys. Deleting the `users` row would either fail `PRAGMA foreign_keys=ON` or destroy non-personal sales facts.
+- **Choice:** Keep the `users` row as a surrogate-key tombstone (`name='Erased user'`, all personal columns `NULL`, `id` and `created_at` kept) in both `erase` and `anonymise` modes.
+- **Trade-off:** The surrogate `user_id` remains linked to non-personal order facts, which is documented in `guidance.LIMITATIONS`.
+
+## 22. Declarative Policy Table With Reasons
+- **Problem:** Hardcoding erasure rules inside execution loops obscures why a record was deleted, anonymised, or retained.
+- **Choice:** Express all SQLite and file rules in a declarative table (`privacy/policy.py`) with a human-readable `reason` string per rule, surfaced in every plan, UI preview, and certificate.
+
+## 23. HMAC Identifier Digests Instead of Stored PII for Later Verification
+- **Problem:** Post-erasure verification (and later certificate re-verification) needs to prove that the subject's phone/email do not reappear, without storing raw PII in `governance.db`.
+- **Choice:** Store `HMAC-SHA256(audit_key, normalised_phone10)` and `HMAC-SHA256(audit_key, lower_email)` in `identifier_digests` before erasure. `verify.scan_digests` re-extracts identifiers from current DB/files and compares HMAC digests.
+- **Trade-off:** Cannot verify name/address residue after the in-memory profile is discarded, only strong phone/email digests.
+
+## 24. Collateral-Damage Hashing
+- **Problem:** Erasure must prove it did not corrupt other users' records or non-personal columns of the subject's retained rows.
+- **Choice:** Hash all non-planned rows/lines and non-personal columns (`orders.item`, `amount`, `status`, `created_at`) before execution and verify `before == after` for every location afterwards.
+
+## 25. Fail-Safe Handling of Unknown, Unregistered, and Look-Alike Data
+- **Problem:** Name-only/address-only matches (`confidence='possible'`) or unregistered/undeclared files could belong to another person or have unknown semantics.
+- **Choice:** Never auto-modify them. Route them to `review_items`, mark the run `completed_with_exceptions`, and list them on the certificate as "not erased: needs human review".
+
+## 26. Guardrails Against Unauthorised or Accidental Erasure
+- **Problem:** Erasure is irreversible.
+- **Choice:** Require short-lived plans (15-minute TTL), exact typed confirmation (`ERASE <user_id>`), password re-entry for every role (including `dpo`/`admin`), and freshness verification via `content_fingerprint` re-check.
+
+## 27. No Pre-Erasure Snapshot
+- **Problem:** Keeping a pre-erasure backup or undo snapshot would defeat the purpose of erasure.
+- **Choice:** Never store pre-erasure snapshots; demo restoration is handled externally by `scripts/reset_demo.py`.
+
+## 28. Symmetric Certificate Signature Limits & Restore Guard
+- **Problem:** Certificates are signed with the server's symmetric HMAC audit key, and restoring an old backup could reintroduce erased users.
+- **Choice:** Document in `guidance.LIMITATIONS` that symmetric signatures prove integrity to the operator (not a third party unless the audit head hash is published externally), and provide `privacy/restore_guard.py` (`reapply_suppressed`) while noting it only protects if run after restores.
+
+## 29. Person-Level Inactivity Retention vs. Record-Level Retention
+- **Problem:** Supporting arbitrary record-level retention (e.g. pruning old log lines for active users) adds high complexity and risks breaking operational logs.
+- **Choice:** Scope Stage 5 to person-level inactivity retention (`last_activity_at` = `MAX(users.created_at, latest order, latest ticket, latest keep event)`), treating naive `shop.db` ISO timestamps as UTC, and delegating execution to the Stage 4 erasure engine with `trigger='retention'`. Record-level retention is documented in `guidance.LIMITATIONS`.
+
+## 30. Notice-Period Invariant (`execute_at = MAX(expires_at, notice_sent_at + notice_days)`)
+- **Problem:** If an administrator advances the demo clock by years in a single jump, a naive `expires_at <= now` check would erase users immediately without ever giving them an advance notice window.
+- **Choice:** Enforce `execute_at = MAX(expires_at, notice_sent_at + notice_days)` and require a recorded `notice_sent_at` before any scheduled erasure can execute. Even a 3000-day clock jump only triggers the simulated notice on the first tick, and only executes after `notice_days` elapse from `notice_sent_at`.
+
+## 31. In-Process Scheduler + Manual Run + CLI vs. OS Cron
+- **Problem:** External cron or third-party schedulers violate the Python standard-library-only constraint and complicate single-command hackathon demos.
+- **Choice:** Run a daemon `threading.Thread` inside the app process (controlled by `PG_SCHEDULER` and `PG_SCHEDULER_INTERVAL`) alongside `POST /api/governance/retention/run` and `python -m privacy.scheduler --once`. Document in `guidance.LIMITATIONS` that ticks only run while the app process is alive.
+
+## 32. Demo Clock and `simulated` Flag
+- **Problem:** Demonstrating 180-day retention requires advancing time without mutating OS clocks or falsifying real-world timestamps.
+- **Choice:** Use `clock.now()` for all retention calculations and flag `retention_events.simulated = 1` and `audit_log.simulated = 1` whenever `clock_offset_seconds != 0`.
+
+## 33. System Actor With Database-Validated `RetentionAuthorisation`
+- **Problem:** Scheduled retention runs have no human user present to type `"ERASE user_402"` or re-enter a password, yet Stage 4's `execute()` must not be weakened for HTTP callers.
+- **Choice:** Introduce an internal-only `RetentionAuthorisation(schedule_id)` dataclass that cannot be passed via HTTP (HTTP `/erasure/execute` rejects unknown keys). `erasure.execute()` validates `RetentionAuthorisation` directly against `governance.db` (schedule exists, `status='executing'`, `notice_sent_at` recorded, `execute_at <= now`, no active hold, matching `user_id`) and skips only the human phrase/password checks.
+
+## 34. Pilot Cohort Scope, Per-Tick Caps, and Impact Acknowledgement
+- **Problem:** Applying a 180-day policy to all 500 synthetic users at once could trigger mass unintended erasures during a demo.
+- **Choice:** Default policy v1 scopes only `["user_402"]` with `max_per_tick=5`. Changing the policy requires `ack_impact` matching the server-computed immediate impact (`409 impact_ack_required` otherwise).
+
+## 35. Holds Ledger, Keep-My-Account, Retries, and PII-Free Notices
+- **Problem:** Legal/DPO holds must be auditable, customers need an easy way to keep their account, transient failures shouldn't lose progress, and outbox notices must not become a new PII store.
+- **Choice:** Store holds in an append-only `retention_hold_events` ledger + `retention_hold_current` view; expose an equally prominent `Keep my account` button next to `Erase my data now` on `/consent`; retry failed executions with `2**attempts` minute backoff escalating to `needs_attention` after 3 attempts; and address simulated notices as `"Hello,"` using masked contacts only.

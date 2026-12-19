@@ -6,7 +6,7 @@ import os
 import traceback
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import audit, auth, clock, config, consent, db, discovery, erasure, guidance
+from . import audit, auth, clock, config, consent, db, discovery, erasure, guidance, notifications, retention, scheduler
 
 STATIC_DIR = os.path.join(config.PRIVACY_DIR, "static")
 STATIC_WHITELIST = {
@@ -16,6 +16,8 @@ STATIC_WHITELIST = {
     "lineage.css": "text/css; charset=utf-8",
     "erasure.js": "application/javascript; charset=utf-8",
     "erasure.css": "text/css; charset=utf-8",
+    "retention.js": "application/javascript; charset=utf-8",
+    "retention.css": "text/css; charset=utf-8",
 }
 
 
@@ -307,6 +309,12 @@ def _handle_governance(handler, method: str, path: str, query_str: str, caller: 
 
     if path.startswith("/api/governance/erasure/"):
         return _handle_erasure(handler, method, path, query_str, caller)
+
+    if path.startswith("/api/governance/retention/"):
+        return _handle_retention(handler, method, path, query_str, caller)
+
+    if path == "/api/governance/notifications" and method == "GET":
+        return _handle_notifications(handler, query_str, caller)
 
     return False
 
@@ -847,6 +855,226 @@ def _handle_certificate_html(handler, path: str, caller: dict) -> bool:
     return True
 
 
+def _handle_retention(handler, method: str, path: str, query_str: str, caller: dict) -> bool:
+    if not caller["authenticated"]:
+        _send_json(handler, 401, {"error": "authentication required"})
+        return True
+    if caller["role"] not in ("customer", "dpo", "admin"):
+        _send_json(handler, 403, {"error": "forbidden"})
+        return True
+
+    parts = [unquote(seg) for seg in path.strip("/").split("/") if seg]
+    qs = parse_qs(query_str, keep_blank_values=False)
+
+    if path == "/api/governance/retention/policy":
+        if caller["role"] not in ("dpo", "admin"):
+            _send_json(handler, 403, {"error": "forbidden"})
+            return True
+        if method == "GET":
+            _send_json(handler, 200, retention.get_policy_with_history())
+            return True
+        if method == "POST":
+            body, err_code, err = _read_json_body(handler)
+            if err:
+                _send_json(handler, err_code, {"error": err})
+                return True
+            allowed = {"inactivity_days", "notice_days", "action_mode", "scope", "max_per_tick", "enabled", "ack_impact"}
+            if set(body.keys()) - allowed:
+                _send_json(handler, 400, {"error": "unknown field in request body"})
+                return True
+            code, resp = retention.update_policy(body, caller["actor"], caller["role"])
+            _send_json(handler, code, resp)
+            return True
+
+    if path == "/api/governance/retention/preview" and method == "GET":
+        if caller["role"] not in ("dpo", "admin"):
+            _send_json(handler, 403, {"error": "forbidden"})
+            return True
+        uid = qs.get("user_id", [None])[0]
+        if not uid or not config.USER_ID_PATTERN.match(uid):
+            _send_json(handler, 400, {"error": "invalid user_id"})
+            return True
+        code, resp = retention.preview_user(uid)
+        _send_json(handler, code, resp)
+        return True
+
+    if path == "/api/governance/retention/run" and method == "POST":
+        if caller["role"] not in ("dpo", "admin"):
+            _send_json(handler, 403, {"error": "forbidden"})
+            return True
+        body, err_code, err = _read_json_body(handler)
+        if err:
+            _send_json(handler, err_code, {"error": err})
+            return True
+        if set(body.keys()) - {"dry_run"}:
+            _send_json(handler, 400, {"error": "unknown field in request body"})
+            return True
+        dry_run = body.get("dry_run", False)
+        if not isinstance(dry_run, bool):
+            _send_json(handler, 400, {"error": "dry_run must be a boolean"})
+            return True
+        try:
+            res = retention.tick(dry_run=dry_run, actor=caller["actor"], from_api=True)
+            _send_json(handler, 200, res)
+        except retention.TickInProgressError:
+            _send_json(handler, 409, {"error": "tick_in_progress", "message": "A retention tick is already running."})
+        except PermissionError:
+            _send_json(handler, 429, {"error": "rate_limited", "message": "Too many retention runs. Please wait."})
+        return True
+
+    if path == "/api/governance/retention/schedules" and method == "GET":
+        status = qs.get("status", [None])[0]
+        req_uid = qs.get("user_id", [None])[0]
+        if req_uid is not None and not config.USER_ID_PATTERN.match(req_uid):
+            _send_json(handler, 400, {"error": "invalid user_id"})
+            return True
+        try:
+            limit = int(qs.get("limit", ["100"])[0])
+        except ValueError:
+            _send_json(handler, 400, {"error": "limit must be an integer"})
+            return True
+        if caller["role"] == "customer":
+            if req_uid is not None and req_uid != caller["user_id"]:
+                _send_json(handler, 403, {"error": "forbidden"})
+                return True
+            req_uid = caller["user_id"]
+        scheds = retention.list_schedules(status=status, user_id=req_uid, limit=limit)
+        _send_json(handler, 200, {"schedules": scheds, "count": len(scheds)})
+        return True
+
+    if len(parts) == 5 and parts[:4] == ["api", "governance", "retention", "schedules"] and method == "GET":
+        try:
+            sid = int(parts[4])
+        except ValueError:
+            _send_json(handler, 400, {"error": "invalid schedule_id"})
+            return True
+        detail = retention.get_schedule_detail(sid)
+        if detail is None:
+            _send_json(handler, 404, {"error": "schedule not found"})
+            return True
+        if caller["role"] == "customer" and detail["user_id"] != caller["user_id"]:
+            _send_json(handler, 403, {"error": "forbidden"})
+            return True
+        _send_json(handler, 200, detail)
+        return True
+
+    if (
+        len(parts) == 6
+        and parts[:4] == ["api", "governance", "retention", "schedules"]
+        and parts[5] == "retry"
+        and method == "POST"
+    ):
+        if caller["role"] not in ("dpo", "admin"):
+            _send_json(handler, 403, {"error": "forbidden"})
+            return True
+        try:
+            sid = int(parts[4])
+        except ValueError:
+            _send_json(handler, 400, {"error": "invalid schedule_id"})
+            return True
+        code, resp = retention.retry_schedule(sid, caller["actor"], caller["role"])
+        _send_json(handler, code, resp)
+        return True
+
+    if path in ("/api/governance/retention/hold", "/api/governance/retention/release") and method == "POST":
+        if caller["role"] not in ("dpo", "admin"):
+            _send_json(handler, 403, {"error": "forbidden"})
+            return True
+        action = "place" if path.endswith("/hold") else "release"
+        body, err_code, err = _read_json_body(handler)
+        if err:
+            _send_json(handler, err_code, {"error": err})
+            return True
+        if set(body.keys()) - {"user_id", "reason"}:
+            _send_json(handler, 400, {"error": "unknown field in request body"})
+            return True
+        uid = body.get("user_id")
+        reason = body.get("reason")
+        if not isinstance(uid, str) or not config.USER_ID_PATTERN.match(uid):
+            _send_json(handler, 400, {"error": "invalid user_id"})
+            return True
+        if not isinstance(reason, str):
+            _send_json(handler, 400, {"error": "reason must be a string"})
+            return True
+        code, resp = retention.place_or_release_hold(uid, action, reason, caller["actor"], caller["role"])
+        _send_json(handler, code, resp)
+        return True
+
+    if path == "/api/governance/retention/holds" and method == "GET":
+        if caller["role"] not in ("dpo", "admin"):
+            _send_json(handler, 403, {"error": "forbidden"})
+            return True
+        holds = retention.list_holds()
+        _send_json(handler, 200, {"holds": holds, "count": len(holds)})
+        return True
+
+    if path == "/api/governance/retention/me" and method == "GET":
+        req_uid = qs.get("user_id", [None])[0]
+        if caller["role"] == "customer":
+            if req_uid is not None and req_uid != caller["user_id"]:
+                _send_json(handler, 403, {"error": "forbidden"})
+                return True
+            target_uid = caller["user_id"]
+        else:
+            if not req_uid or not config.USER_ID_PATTERN.match(req_uid):
+                _send_json(handler, 400, {"error": "invalid user_id"})
+                return True
+            target_uid = req_uid
+        code, resp = retention.get_me(target_uid)
+        _send_json(handler, code, resp)
+        return True
+
+    if path == "/api/governance/retention/keep" and method == "POST":
+        if caller["role"] != "customer":
+            _send_json(handler, 403, {"error": "forbidden"})
+            return True
+        body, err_code, err = _read_json_body(handler)
+        if err:
+            _send_json(handler, err_code, {"error": err})
+            return True
+        if set(body.keys()) - {"user_id"}:
+            _send_json(handler, 400, {"error": "unknown field in request body"})
+            return True
+        req_uid = body.get("user_id")
+        if req_uid is not None and req_uid != caller["user_id"]:
+            _send_json(handler, 403, {"error": "forbidden"})
+            return True
+        code, resp = retention.keep_account(caller["user_id"], caller["actor"], caller["role"])
+        _send_json(handler, code, resp)
+        return True
+
+    if path == "/api/governance/retention/summary" and method == "GET":
+        if caller["role"] not in ("dpo", "admin"):
+            _send_json(handler, 403, {"error": "forbidden"})
+            return True
+        _send_json(handler, 200, retention.get_summary(scheduler.get_status()))
+        return True
+
+    return False
+
+
+def _handle_notifications(handler, query_str: str, caller: dict) -> bool:
+    if not caller["authenticated"]:
+        _send_json(handler, 401, {"error": "authentication required"})
+        return True
+    if caller["role"] not in ("customer", "dpo", "admin"):
+        _send_json(handler, 403, {"error": "forbidden"})
+        return True
+    qs = parse_qs(query_str, keep_blank_values=False)
+    req_uid = qs.get("user_id", [None])[0]
+    if req_uid is not None and not config.USER_ID_PATTERN.match(req_uid):
+        _send_json(handler, 400, {"error": "invalid user_id"})
+        return True
+    if caller["role"] == "customer":
+        if req_uid is not None and req_uid != caller["user_id"]:
+            _send_json(handler, 403, {"error": "forbidden"})
+            return True
+        req_uid = caller["user_id"]
+    rows = notifications.list_outbox(user_id=req_uid)
+    _send_json(handler, 200, {"notifications": rows, "count": len(rows)})
+    return True
+
+
 def _match_seed_route(method: str, path: str) -> tuple[str, str | None] | None:
     parts = [unquote(seg) for seg in path.strip("/").split("/") if seg]
     if method == "GET":
@@ -916,6 +1144,12 @@ def dispatch(handler, method: str) -> bool:
         if method == "GET" and path == "/erasure":
             _send_static_file(
                 handler, os.path.join(STATIC_DIR, "erasure.html"), "text/html; charset=utf-8"
+            )
+            return True
+
+        if method == "GET" and path == "/retention":
+            _send_static_file(
+                handler, os.path.join(STATIC_DIR, "retention.html"), "text/html; charset=utf-8"
             )
             return True
 

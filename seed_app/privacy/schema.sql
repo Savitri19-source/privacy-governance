@@ -358,3 +358,198 @@ BEFORE DELETE ON suppression_list
 BEGIN
     SELECT RAISE(ABORT, 'suppression_list is append-only');
 END;
+
+CREATE TABLE IF NOT EXISTS retention_policies (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    inactivity_days INTEGER NOT NULL CHECK(inactivity_days BETWEEN 1 AND 3650),
+    notice_days INTEGER NOT NULL CHECK(notice_days BETWEEN 1 AND 90),
+    action_mode TEXT NOT NULL CHECK(action_mode IN ('erase', 'anonymise')),
+    scope TEXT NOT NULL,
+    max_per_tick INTEGER NOT NULL CHECK(max_per_tick BETWEEN 1 AND 50),
+    enabled INTEGER NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    audit_seq INTEGER REFERENCES audit_log(seq),
+    UNIQUE(name, version)
+);
+
+CREATE TRIGGER IF NOT EXISTS trg_retention_policies_no_update
+BEFORE UPDATE ON retention_policies
+BEGIN
+    SELECT RAISE(ABORT, 'retention_policies is append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_retention_policies_no_delete
+BEFORE DELETE ON retention_policies
+BEGIN
+    SELECT RAISE(ABORT, 'retention_policies is append-only');
+END;
+
+CREATE TABLE IF NOT EXISTS retention_schedules (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id TEXT NOT NULL,
+    policy_id INTEGER NOT NULL REFERENCES retention_policies(id),
+    mode TEXT NOT NULL,
+    notice_days INTEGER NOT NULL,
+    last_activity_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    notice_sent_at TEXT NOT NULL,
+    execute_at TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('notified', 'held', 'executing', 'retry', 'executed', 'cancelled', 'needs_attention')),
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at TEXT NULL,
+    plan_id INTEGER NULL REFERENCES erasure_plans(id),
+    run_id INTEGER NULL REFERENCES erasure_runs(id),
+    certificate_id INTEGER NULL,
+    contact_masked TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_retention_schedules_one_active
+ON retention_schedules(user_id)
+WHERE status IN ('notified', 'held', 'executing', 'retry', 'needs_attention');
+
+CREATE TRIGGER IF NOT EXISTS trg_retention_schedules_no_delete
+BEFORE DELETE ON retention_schedules
+BEGIN
+    SELECT RAISE(ABORT, 'retention_schedules cannot be deleted');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_retention_schedules_immutable_cols
+BEFORE UPDATE ON retention_schedules
+BEGIN
+    SELECT CASE
+        WHEN OLD.id != NEW.id
+            OR OLD.user_id != NEW.user_id
+            OR OLD.policy_id != NEW.policy_id
+            OR OLD.mode != NEW.mode
+            OR OLD.notice_days != NEW.notice_days
+            OR OLD.last_activity_at != NEW.last_activity_at
+            OR OLD.expires_at != NEW.expires_at
+            OR OLD.notice_sent_at != NEW.notice_sent_at
+            OR OLD.created_at != NEW.created_at
+            THEN RAISE(ABORT, 'immutable retention_schedules column cannot be modified')
+    END;
+END;
+
+CREATE TABLE IF NOT EXISTS retention_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    schedule_id INTEGER NULL REFERENCES retention_schedules(id),
+    user_id TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    detail TEXT NOT NULL,
+    ts TEXT NOT NULL,
+    simulated INTEGER NOT NULL,
+    audit_seq INTEGER NOT NULL REFERENCES audit_log(seq)
+);
+
+CREATE INDEX IF NOT EXISTS idx_retention_events_sched ON retention_events(schedule_id);
+CREATE INDEX IF NOT EXISTS idx_retention_events_user ON retention_events(user_id);
+
+CREATE TRIGGER IF NOT EXISTS trg_retention_events_no_update
+BEFORE UPDATE ON retention_events
+BEGIN
+    SELECT RAISE(ABORT, 'retention_events is append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_retention_events_no_delete
+BEFORE DELETE ON retention_events
+BEGIN
+    SELECT RAISE(ABORT, 'retention_events is append-only');
+END;
+
+CREATE TABLE IF NOT EXISTS retention_hold_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id TEXT NOT NULL,
+    action TEXT NOT NULL CHECK(action IN ('place', 'release')),
+    reason TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    actor_role TEXT NOT NULL,
+    ts TEXT NOT NULL,
+    audit_seq INTEGER NOT NULL REFERENCES audit_log(seq)
+);
+
+CREATE INDEX IF NOT EXISTS idx_retention_hold_events_user ON retention_hold_events(user_id);
+
+CREATE TRIGGER IF NOT EXISTS trg_retention_hold_events_no_update
+BEFORE UPDATE ON retention_hold_events
+BEGIN
+    SELECT RAISE(ABORT, 'retention_hold_events is append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_retention_hold_events_no_delete
+BEFORE DELETE ON retention_hold_events
+BEGIN
+    SELECT RAISE(ABORT, 'retention_hold_events is append-only');
+END;
+
+CREATE VIEW IF NOT EXISTS retention_hold_current AS
+SELECT
+    he.user_id,
+    he.action,
+    he.reason,
+    he.actor,
+    he.actor_role,
+    he.ts,
+    he.id AS last_event_id,
+    he.audit_seq
+FROM retention_hold_events he
+INNER JOIN (
+    SELECT user_id, MAX(id) AS max_id
+    FROM retention_hold_events
+    GROUP BY user_id
+) latest ON he.id = latest.max_id;
+
+CREATE TABLE IF NOT EXISTS retention_keep_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id TEXT NOT NULL,
+    ts TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    audit_seq INTEGER NOT NULL REFERENCES audit_log(seq)
+);
+
+CREATE INDEX IF NOT EXISTS idx_retention_keep_events_user ON retention_keep_events(user_id);
+
+CREATE TRIGGER IF NOT EXISTS trg_retention_keep_events_no_update
+BEFORE UPDATE ON retention_keep_events
+BEGIN
+    SELECT RAISE(ABORT, 'retention_keep_events is append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_retention_keep_events_no_delete
+BEFORE DELETE ON retention_keep_events
+BEGIN
+    SELECT RAISE(ABORT, 'retention_keep_events is append-only');
+END;
+
+CREATE TABLE IF NOT EXISTS notifications_outbox (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id TEXT NOT NULL,
+    schedule_id INTEGER NULL REFERENCES retention_schedules(id),
+    kind TEXT NOT NULL CHECK(kind IN ('retention_advance_notice', 'retention_cancelled', 'retention_executed')),
+    channel TEXT NOT NULL CHECK(channel IN ('email', 'sms')),
+    to_masked TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    body TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'simulated_not_sent',
+    simulated INTEGER NOT NULL DEFAULT 1 CHECK(simulated = 1),
+    created_at TEXT NOT NULL,
+    audit_seq INTEGER NOT NULL REFERENCES audit_log(seq)
+);
+
+CREATE INDEX IF NOT EXISTS idx_notifications_outbox_user ON notifications_outbox(user_id);
+
+CREATE TRIGGER IF NOT EXISTS trg_notifications_outbox_no_update
+BEFORE UPDATE ON notifications_outbox
+BEGIN
+    SELECT RAISE(ABORT, 'notifications_outbox is append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_notifications_outbox_no_delete
+BEFORE DELETE ON notifications_outbox
+BEGIN
+    SELECT RAISE(ABORT, 'notifications_outbox is append-only');
+END;

@@ -135,7 +135,25 @@ def init_db(db_path: str | None = None) -> None:
             "INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
             ("consent_policy_version", "2026-12-v1", now_iso),
         )
-        set_setting(conn, "schema_version", "4", now_iso)
+        conn.execute(
+            "INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+            ("retention_master_switch", "on", now_iso),
+        )
+        set_setting(conn, "schema_version", "5", now_iso)
+        pol_cnt = conn.execute(
+            "SELECT COUNT(*) AS c FROM retention_policies WHERE name = 'inactive_customer'"
+        ).fetchone()["c"]
+        if pol_cnt == 0:
+            conn.execute(
+                """
+                INSERT INTO retention_policies
+                    (name, version, inactivity_days, notice_days, action_mode, scope,
+                     max_per_tick, enabled, created_by, created_at, audit_seq)
+                VALUES ('inactive_customer', 1, 180, 7, 'anonymise', '{"type":"users","user_ids":["user_402"]}',
+                        5, 1, 'system:init', ?, NULL)
+                """,
+                (now_iso,),
+            )
         conn.commit()
     except Exception:
         if conn.in_transaction:

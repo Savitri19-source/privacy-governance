@@ -1,5 +1,6 @@
 """On-demand erasure/anonymisation planner, atomic executor, and certificate issuer."""
 
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
@@ -23,6 +24,42 @@ PLAN_TTL_MINUTES = 15
 
 class _InjectedFault(Exception):
     pass
+
+
+@dataclass(frozen=True)
+class RetentionAuthorisation:
+    """Internal-only authorisation token for scheduled retention executions."""
+    schedule_id: int
+
+
+def _validate_retention_authorisation(auth_obj: RetentionAuthorisation, user_id: str) -> tuple[bool, str]:
+    if not isinstance(auth_obj, RetentionAuthorisation):
+        return False, "invalid_authorisation"
+    conn = db.get_connection()
+    try:
+        sched = conn.execute(
+            "SELECT * FROM retention_schedules WHERE id = ?",
+            (auth_obj.schedule_id,),
+        ).fetchone()
+        if sched is None:
+            return False, "schedule_not_found"
+        if sched["user_id"] != user_id:
+            return False, "schedule_user_mismatch"
+        if sched["status"] != "executing":
+            return False, "schedule_not_executing"
+        if not sched["notice_sent_at"]:
+            return False, "notice_not_recorded"
+        if clock.now() < _parse_iso(sched["execute_at"]):
+            return False, "notice_period_not_elapsed"
+        hold = conn.execute(
+            "SELECT action FROM retention_hold_current WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+        if hold is not None and hold["action"] == "place":
+            return False, "schedule_held"
+        return True, "ok"
+    finally:
+        conn.close()
 
 
 def _check_rate_limit(actor: str) -> bool:
@@ -68,6 +105,7 @@ def _audit_rejected(plan_id: int | None, actor: str, actor_role: str, user_id: s
         event_type="erasure_rejected",
         subject_user_id=user_id,
         payload={"plan_id": plan_id, "reason": reason},
+        simulated=(clock.get_offset_seconds() != 0),
     )
 
 
@@ -278,6 +316,7 @@ def plan(
                     "summary": summary,
                     "plan_hash": plan_hash,
                 },
+                simulated=(clock.get_offset_seconds() != 0),
                 conn=conn,
             )
             conn.commit()
@@ -533,6 +572,7 @@ def _mark_run_partial(run_id: int, actor: str, actor_role: str, user_id: str, re
         event_type="erasure_partial",
         subject_user_id=user_id,
         payload={"run_id": run_id, "reason": reason},
+        simulated=(clock.get_offset_seconds() != 0),
     )
 
 
@@ -541,8 +581,9 @@ def execute(
     actor: str,
     actor_role: str,
     caller_user_id: str | None,
-    confirm: str,
-    password: str,
+    confirm: str = "",
+    password: str = "",
+    authorisation: RetentionAuthorisation | None = None,
 ) -> tuple[int, dict]:
     """Execute or resume an erasure plan atomically (files first, SQLite last)."""
     plan_obj = get_plan(plan_id)
@@ -551,24 +592,33 @@ def execute(
         return 404, {"error": "plan_not_found", "message": "Erasure plan not found."}
 
     user_id = plan_obj["user_id"]
-    if actor_role == "customer":
-        if caller_user_id != user_id:
+    if authorisation is not None:
+        if actor != "system:retention" or actor_role != "system" or plan_obj["trigger"] != "retention":
+            _audit_rejected(plan_id, actor, actor_role, user_id, "invalid_retention_actor")
+            return 403, {"error": "forbidden", "message": "Forbidden."}
+        ok, auth_reason = _validate_retention_authorisation(authorisation, user_id)
+        if not ok:
+            _audit_rejected(plan_id, actor, actor_role, user_id, auth_reason)
+            return 403, {"error": auth_reason, "message": "Retention authorisation rejected."}
+    else:
+        if actor_role == "customer":
+            if caller_user_id != user_id:
+                _audit_rejected(plan_id, actor, actor_role, user_id, "forbidden")
+                return 403, {"error": "forbidden", "message": "Forbidden."}
+        elif actor_role not in ("dpo", "admin"):
             _audit_rejected(plan_id, actor, actor_role, user_id, "forbidden")
             return 403, {"error": "forbidden", "message": "Forbidden."}
-    elif actor_role not in ("dpo", "admin"):
-        _audit_rejected(plan_id, actor, actor_role, user_id, "forbidden")
-        return 403, {"error": "forbidden", "message": "Forbidden."}
 
-    if confirm != f"ERASE {user_id}":
-        _audit_rejected(plan_id, actor, actor_role, user_id, "invalid_confirmation")
-        return 400, {
-            "error": "invalid_confirmation",
-            "message": f"Confirmation phrase must be exactly 'ERASE {user_id}'.",
-        }
+        if confirm != f"ERASE {user_id}":
+            _audit_rejected(plan_id, actor, actor_role, user_id, "invalid_confirmation")
+            return 400, {
+                "error": "invalid_confirmation",
+                "message": f"Confirmation phrase must be exactly 'ERASE {user_id}'.",
+            }
 
-    if not auth.verify_password(actor, password):
-        _audit_rejected(plan_id, actor, actor_role, user_id, "invalid_password")
-        return 403, {"error": "invalid_password", "message": "Password re-verification failed."}
+        if not auth.verify_password(actor, password):
+            _audit_rejected(plan_id, actor, actor_role, user_id, "invalid_password")
+            return 403, {"error": "invalid_password", "message": "Password re-verification failed."}
 
     if clock.now() > _parse_iso(plan_obj["expires_at"]):
         _audit_rejected(plan_id, actor, actor_role, user_id, "plan_expired")
@@ -693,6 +743,7 @@ def execute(
                     event_type="erasure_started",
                     subject_user_id=user_id,
                     payload={"run_id": run_id, "plan_id": plan_id, "mode": plan_obj["mode"]},
+                    simulated=(clock.get_offset_seconds() != 0),
                     conn=conn,
                 )
                 conn.commit()
@@ -717,6 +768,7 @@ def execute(
                 event_type="erasure_started",
                 subject_user_id=user_id,
                 payload={"run_id": run_id, "plan_id": plan_id, "resumed": True},
+                simulated=(clock.get_offset_seconds() != 0),
                 conn=conn,
             )
             conn.commit()
@@ -935,6 +987,7 @@ def execute(
                             "channel": "erasure",
                             "run_id": run_id,
                         },
+                        simulated=(clock.get_offset_seconds() != 0),
                         conn=conn,
                     )
 
@@ -969,6 +1022,7 @@ def execute(
                     event_type="erasure_sql_committed",
                     subject_user_id=user_id,
                     payload={"run_id": run_id, "plan_id": plan_id, "sqlite_items": len(sql_items)},
+                    simulated=(clock.get_offset_seconds() != 0),
                     conn=conn,
                 )
 
@@ -1078,6 +1132,7 @@ def execute(
                     event_type="erasure_certificate_issued",
                     subject_user_id=user_id,
                     payload={"certificate_id": certificate_id, "run_id": run_id, "status": final_status},
+                    simulated=(clock.get_offset_seconds() != 0),
                     conn=conn,
                 )
                 au_row = conn.execute(
