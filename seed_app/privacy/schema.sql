@@ -553,3 +553,153 @@ BEFORE DELETE ON notifications_outbox
 BEGIN
     SELECT RAISE(ABORT, 'notifications_outbox is append-only');
 END;
+
+CREATE TABLE IF NOT EXISTS access_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    simulated INTEGER NOT NULL DEFAULT 0,
+    actor_key TEXT NOT NULL,
+    actor_role TEXT NOT NULL,
+    ip TEXT NOT NULL,
+    method TEXT NOT NULL,
+    path TEXT NOT NULL,
+    query_table TEXT NULL,
+    status INTEGER NOT NULL,
+    rows_returned INTEGER NOT NULL DEFAULT 0,
+    anonymous INTEGER NOT NULL DEFAULT 0,
+    outcome TEXT NOT NULL CHECK(outcome IN ('ok', 'denied', 'not_found', 'bad_request', 'error'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_access_events_actor_ts ON access_events(actor_key, ts);
+
+CREATE TRIGGER IF NOT EXISTS trg_access_events_no_update
+BEFORE UPDATE ON access_events
+BEGIN
+    SELECT RAISE(ABORT, 'access_events is append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_access_events_no_delete
+BEFORE DELETE ON access_events
+BEGIN
+    SELECT RAISE(ABORT, 'access_events is append-only');
+END;
+
+CREATE TABLE IF NOT EXISTS access_event_subjects (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_id INTEGER NOT NULL REFERENCES access_events(id),
+    table_name TEXT NOT NULL,
+    user_id TEXT NULL,
+    confidence TEXT NOT NULL DEFAULT 'confirmed' CHECK(confidence IN ('confirmed', 'possible')),
+    fields_json TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_access_event_subjects_event ON access_event_subjects(event_id);
+
+CREATE TRIGGER IF NOT EXISTS trg_access_event_subjects_no_update
+BEFORE UPDATE ON access_event_subjects
+BEGIN
+    SELECT RAISE(ABORT, 'access_event_subjects is append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_access_event_subjects_no_delete
+BEFORE DELETE ON access_event_subjects
+BEGIN
+    SELECT RAISE(ABORT, 'access_event_subjects is append-only');
+END;
+
+CREATE TABLE IF NOT EXISTS incidents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    dedupe_key TEXT NOT NULL UNIQUE,
+    status TEXT NOT NULL CHECK(status IN ('detected', 'investigating', 'confirmed', 'contained', 'closed', 'false_positive')),
+    severity TEXT NOT NULL CHECK(severity IN ('low', 'medium', 'high', 'critical')),
+    actor_key TEXT NOT NULL,
+    first_seen TEXT NOT NULL,
+    last_seen TEXT NOT NULL,
+    rules_json TEXT NOT NULL,
+    explanations_json TEXT NOT NULL,
+    exposed_people_count INTEGER NOT NULL DEFAULT 0,
+    possibly_exposed_count INTEGER NOT NULL DEFAULT 0,
+    evidence_digest TEXT NOT NULL,
+    simulated INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_incidents_status ON incidents(status);
+
+CREATE TRIGGER IF NOT EXISTS trg_incidents_no_delete
+BEFORE DELETE ON incidents
+BEGIN
+    SELECT RAISE(ABORT, 'incidents cannot be deleted');
+END;
+
+CREATE TABLE IF NOT EXISTS incident_events (
+    incident_id INTEGER NOT NULL REFERENCES incidents(id),
+    event_id INTEGER NOT NULL REFERENCES access_events(id),
+    PRIMARY KEY (incident_id, event_id)
+);
+
+CREATE TABLE IF NOT EXISTS incident_notes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    incident_id INTEGER NOT NULL REFERENCES incidents(id),
+    author TEXT NOT NULL,
+    ts TEXT NOT NULL,
+    text TEXT NOT NULL
+);
+
+CREATE TRIGGER IF NOT EXISTS trg_incident_notes_no_update
+BEFORE UPDATE ON incident_notes
+BEGIN
+    SELECT RAISE(ABORT, 'incident_notes is append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_incident_notes_no_delete
+BEFORE DELETE ON incident_notes
+BEGIN
+    SELECT RAISE(ABORT, 'incident_notes is append-only');
+END;
+
+CREATE TABLE IF NOT EXISTS incident_alerts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    incident_id INTEGER NOT NULL REFERENCES incidents(id),
+    user_id TEXT NOT NULL,
+    channel TEXT NOT NULL DEFAULT 'email',
+    to_masked TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    body TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'simulated_not_sent',
+    simulated INTEGER NOT NULL DEFAULT 1 CHECK(simulated = 1),
+    created_at TEXT NOT NULL,
+    audit_seq INTEGER NOT NULL REFERENCES audit_log(seq),
+    UNIQUE(incident_id, user_id)
+);
+
+CREATE TRIGGER IF NOT EXISTS trg_incident_alerts_no_update
+BEFORE UPDATE ON incident_alerts
+BEGIN
+    SELECT RAISE(ABORT, 'incident_alerts is append-only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_incident_alerts_no_delete
+BEFORE DELETE ON incident_alerts
+BEGIN
+    SELECT RAISE(ABORT, 'incident_alerts is append-only');
+END;
+
+CREATE TABLE IF NOT EXISTS baseline_snapshot (
+    id INTEGER PRIMARY KEY CHECK(id = 1),
+    line_count INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    baseline_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TRIGGER IF NOT EXISTS trg_baseline_snapshot_no_update
+BEFORE UPDATE ON baseline_snapshot
+BEGIN
+    SELECT RAISE(ABORT, 'baseline_snapshot is immutable');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_baseline_snapshot_no_delete
+BEFORE DELETE ON baseline_snapshot
+BEGIN
+    SELECT RAISE(ABORT, 'baseline_snapshot is immutable');
+END;

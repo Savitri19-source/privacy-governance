@@ -2,7 +2,7 @@
 
 import os
 
-from . import auth, consent, db, discovery, erasure, hooks, identity, notifications, policy, restore, retention, scheduler, verify
+from . import auth, breach, breach_config, consent, db, discovery, erasure, hooks, identity, notifications, policy, restore, retention, scheduler, verify
 
 
 def init() -> None:
@@ -10,6 +10,7 @@ def init() -> None:
     db.init_db()
     auth.seed_demo_accounts()
     consent.seed_purposes_and_registry()
+    breach.ensure_baseline_snapshot()
     if os.environ.get("PG_SCHEDULER", "1") != "0":
         scheduler.start()
 
@@ -27,4 +28,6 @@ __all__ = [
     "retention",
     "notifications",
     "scheduler",
+    "breach",
+    "breach_config",
 ]

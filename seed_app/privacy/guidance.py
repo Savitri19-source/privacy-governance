@@ -204,6 +204,30 @@ LIMITATIONS = [
             "decision for its own qualified advisers."
         ),
     },
+    {
+        "id": "breach_direct_filesystem_blindspot",
+        "title": "Cannot detect direct file-system reads",
+        "description": (
+            "HTTP instrumentation cannot detect direct file-system reads of logs, backups, "
+            "exports, or SQLite files outside the web server."
+        ),
+    },
+    {
+        "id": "breach_misuse_unknown",
+        "title": "Cannot tell whether exposed data was misused",
+        "description": (
+            "Detection records what an endpoint returned; it cannot determine whether "
+            "exposed data was actually viewed, exfiltrated, or misused."
+        ),
+    },
+    {
+        "id": "breach_small_sample_baseline",
+        "title": "Baseline is a small synthetic sample",
+        "description": (
+            "The anomaly baseline is derived from the seeded access.log (300 entries) "
+            "and requires calibration on real production traffic."
+        ),
+    },
 ]
 
 

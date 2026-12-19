@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Breach Detection &amp; Incident Response</title>
+  <link rel="stylesheet" href="/static/breach.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div>
+        <h1>Breach Detection</h1>
+        <p class="subtitle">Deterministic rule-based access monitoring, exposure mapping, and simulated alerts</p>
+      </div>
+      <nav class="nav-links" aria-label="Governance pages">
+        <a href="/consent">Consent</a>
+        <a href="/lineage">Lineage</a>
+        <a href="/erasure">Erasure</a>
+        <a href="/retention">Retention</a>
+        <a href="/breach" aria-current="page">Breach</a>
+      </nav>
+      <div id="user-bar" class="user-bar hidden">
+        <span id="user-identity" class="badge"></span>
+        <button id="logout-btn" type="button" class="btn">Log out</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="disclaimer-box" class="disclaimer-box" role="note"></div>
+    <div id="status-banner" class="banner hidden" role="status" aria-live="polite"></div>
+
+    <section id="login-section" class="card">
+      <h2>Sign in</h2>
+      <p class="muted">DPO/Admin (e.g. <code>dpo1</code>, <code>admin1</code>) or Customer (e.g. <code>cust_402</code>).</p>
+      <form id="login-form" class="login-form">
+        <label for="username">Username</label>
+        <input id="username" name="username" type="text" value="dpo1" autocomplete="username" required>
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+        <button type="submit" class="btn btn-primary">Sign in</button>
+      </form>
+    </section>
+
+    <div id="customer-view" class="hidden">
+      <section class="card">
+        <div class="section-head">
+          <h2>My Alerts (Simulated Inbox)</h2>
+          <span class="badge warn-badge">SIMULATED - nothing is sent</span>
+        </div>
+        <div id="my-alerts-list"></div>
+        <p id="my-alerts-empty" class="muted hidden">No simulated breach alerts for your account.</p>
+      </section>
+    </div>
+
+    <div id="gov-view" class="hidden">
+      <section class="card">
+        <div class="section-head">
+          <h2>1. Suspected Incidents</h2>
+          <div class="actions-row">
+            <select id="filter-status" aria-label="Filter by status">
+              <option value="">All statuses</option>
+              <option value="detected">detected</option>
+              <option value="investigating">investigating</option>
+              <option value="confirmed">confirmed</option>
+              <option value="contained">contained</option>
+              <option value="closed">closed</option>
+              <option value="false_positive">false_positive</option>
+            </select>
+            <select id="filter-severity" aria-label="Filter by severity">
+              <option value="">All severities</option>
+              <option value="low">low</option>
+              <option value="medium">medium</option>
+              <option value="high">high</option>
+              <option value="critical">critical</option>
+            </select>
+            <button id="scan-btn" type="button" class="btn btn-primary">Run scan</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>ID</th><th>Severity</th><th>Status</th><th>Actor</th><th>Rules</th><th>Exposed</th><th>Last Seen</th><th>Action</th></tr>
+            </thead>
+            <tbody id="incidents-body"></tbody>
+          </table>
+        </div>
+        <p id="incidents-empty" class="muted hidden">No suspected incidents detected.</p>
+      </section>
+
+      <section id="detail-section" class="card hidden">
+        <div class="section-head">
+          <h2 id="detail-title">2. Incident Detail</h2>
+          <span id="evidence-badge" class="badge"></span>
+        </div>
+        <div id="detail-status-actions" class="actions-row"></div>
+        <h3>Rule Explanations</h3>
+        <ul id="explanations-list"></ul>
+        <h3>Timeline</h3>
+        <ul id="timeline-list"></ul>
+        <h3>Exposed People &amp; Fields</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>User ID</th><th>Fields Returned</th><th>Status</th></tr></thead>
+            <tbody id="exposure-body"></tbody>
+          </table>
+        </div>
+        <div class="actions-row">
+          <button id="exp-prev-btn" type="button" class="btn">Prev page</button>
+          <span id="exp-page-label" class="muted"></span>
+          <button id="exp-next-btn" type="button" class="btn">Next page</button>
+        </div>
+
+        <h3>Investigation Notes</h3>
+        <ul id="notes-list"></ul>
+        <form id="note-form" class="actions-row">
+          <input id="note-input" type="text" placeholder="Add plain-text note (max 1000 chars)" required>
+          <button type="submit" class="btn">Add note</button>
+        </form>
+
+        <h3>Alerts &amp; Draft Report</h3>
+        <div class="actions-row">
+          <button id="preview-alerts-btn" type="button" class="btn">Preview alerts</button>
+          <button id="send-alerts-btn" type="button" class="btn btn-primary">Send (SIMULATED)</button>
+          <button id="load-report-btn" type="button" class="btn">Load draft report</button>
+          <button id="copy-report-btn" type="button" class="btn">Copy report JSON</button>
+        </div>
+        <pre id="alerts-preview-box" class="result-box hidden"></pre>
+        <pre id="report-box" class="result-box hidden"></pre>
+      </section>
+
+      <section class="card">
+        <h2>3. Detection Rules &amp; Thresholds</h2>
+        <ul id="rules-list"></ul>
+      </section>
+    </div>
+
+    <section class="card">
+      <h2>What This Tool Cannot Detect (Limitations)</h2>
+      <ul id="limitations-list"></ul>
+    </section>
+  </main>
+
+  <script src="/static/breach.js"></script>
+</body>
+</html>

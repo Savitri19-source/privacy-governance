@@ -6,7 +6,7 @@ import os
 import traceback
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import audit, auth, clock, config, consent, db, discovery, erasure, guidance, notifications, retention, scheduler
+from . import audit, auth, breach, breach_config, clock, config, consent, db, discovery, erasure, guidance, notifications, retention, scheduler
 
 STATIC_DIR = os.path.join(config.PRIVACY_DIR, "static")
 STATIC_WHITELIST = {
@@ -18,6 +18,8 @@ STATIC_WHITELIST = {
     "erasure.css": "text/css; charset=utf-8",
     "retention.js": "application/javascript; charset=utf-8",
     "retention.css": "text/css; charset=utf-8",
+    "breach.js": "application/javascript; charset=utf-8",
+    "breach.css": "text/css; charset=utf-8",
 }
 
 
@@ -44,6 +46,18 @@ def _send_json(
 ) -> None:
     if status_code >= 400:
         _drain_request_body(handler)
+    caller = getattr(handler, "_pg_caller", None)
+    if caller is not None:
+        parsed = urlparse(handler.path)
+        qt = parse_qs(parsed.query).get("table", [None])[0] if parsed.path == "/api/admin/export" else None
+        breach.record_access_event(
+            caller=caller,
+            method=getattr(handler, "command", "GET"),
+            path=parsed.path,
+            query_table=qt,
+            status_code=status_code,
+            body_obj=obj,
+        )
     payload = guidance.wrap(obj) if wrap_guidance else obj
     body = json.dumps(payload, indent=1).encode("utf-8")
     handler.send_response(status_code)
@@ -315,6 +329,9 @@ def _handle_governance(handler, method: str, path: str, query_str: str, caller: 
 
     if path == "/api/governance/notifications" and method == "GET":
         return _handle_notifications(handler, query_str, caller)
+
+    if path.startswith("/api/governance/breach/"):
+        return _handle_breach(handler, method, path, query_str, caller)
 
     return False
 
@@ -1075,6 +1092,141 @@ def _handle_notifications(handler, query_str: str, caller: dict) -> bool:
     return True
 
 
+def _handle_breach(handler, method: str, path: str, query_str: str, caller: dict) -> bool:
+    if not caller["authenticated"]:
+        _send_json(handler, 401, {"error": "authentication required"})
+        return True
+
+    parts = [unquote(seg) for seg in path.strip("/").split("/") if seg]
+    qs = parse_qs(query_str, keep_blank_values=False)
+
+    if path == "/api/governance/breach/rules" and method == "GET":
+        _send_json(handler, 200, {"rules": breach_config.RULE_CATALOGUE, "baseline_snapshot": breach.get_baseline_meta()})
+        return True
+
+    if path == "/api/governance/breach/my-alerts" and method == "GET":
+        if caller["role"] == "customer":
+            alerts = breach.get_customer_alerts(caller["user_id"])
+            _send_json(handler, 200, {"alerts": alerts, "count": len(alerts)})
+            return True
+        if caller["role"] in ("dpo", "admin"):
+            uid = qs.get("user_id", [None])[0]
+            if uid is not None and not config.USER_ID_PATTERN.match(uid):
+                _send_json(handler, 400, {"error": "invalid user_id"})
+                return True
+            alerts = breach.get_customer_alerts(uid) if uid else []
+            _send_json(handler, 200, {"alerts": alerts, "count": len(alerts)})
+            return True
+        _send_json(handler, 403, {"error": "forbidden"})
+        return True
+
+    if path == "/api/governance/breach/simulate" and method == "POST":
+        if caller["role"] != "admin":
+            _send_json(handler, 403, {"error": "forbidden"})
+            return True
+        if os.environ.get("PRIVACY_DEMO_MODE") != "1":
+            _send_json(handler, 403, {"error": "demo_mode_disabled", "message": "Set PRIVACY_DEMO_MODE=1 to run simulator."})
+            return True
+        host, port = handler.server.server_address[:2]
+        from . import simulate_runner
+        res = simulate_runner.run_scenarios(f"http://{host}:{port}")
+        _send_json(handler, 200, res)
+        return True
+
+    if caller["role"] not in ("dpo", "admin"):
+        _send_json(handler, 403, {"error": "forbidden"})
+        return True
+
+    if path == "/api/governance/breach/scan" and method == "POST":
+        res = breach.scan_all(caller["actor"], caller["role"])
+        _send_json(handler, 200, res)
+        return True
+
+    if path == "/api/governance/breach/incidents" and method == "GET":
+        status = qs.get("status", [None])[0]
+        severity = qs.get("severity", [None])[0]
+        try:
+            page = int(qs.get("page", ["1"])[0])
+        except ValueError:
+            _send_json(handler, 400, {"error": "page must be an integer"})
+            return True
+        _send_json(handler, 200, breach.list_incidents(status=status, severity=severity, page=page))
+        return True
+
+    if len(parts) >= 5 and parts[:4] == ["api", "governance", "breach", "incidents"]:
+        try:
+            inc_id = int(parts[4])
+        except ValueError:
+            _send_json(handler, 400, {"error": "invalid incident_id"})
+            return True
+
+        if len(parts) == 5 and method == "GET":
+            inc = breach.get_incident_detail(inc_id)
+            if inc is None:
+                _send_json(handler, 404, {"error": "incident not found"})
+                return True
+            _send_json(handler, 200, inc)
+            return True
+
+        if len(parts) == 6 and parts[5] == "exposure" and method == "GET":
+            try:
+                page = int(qs.get("page", ["1"])[0])
+            except ValueError:
+                _send_json(handler, 400, {"error": "page must be an integer"})
+                return True
+            exp = breach.get_incident_exposure(inc_id, page=page)
+            if exp is None:
+                _send_json(handler, 404, {"error": "incident not found"})
+                return True
+            _send_json(handler, 200, exp)
+            return True
+
+        if len(parts) == 6 and parts[5] == "status" and method == "POST":
+            body, err_code, err = _read_json_body(handler)
+            if err:
+                _send_json(handler, err_code, {"error": err})
+                return True
+            if set(body.keys()) - {"status"}:
+                _send_json(handler, 400, {"error": "unknown field in request body"})
+                return True
+            new_st = body.get("status")
+            if not isinstance(new_st, str):
+                _send_json(handler, 400, {"error": "status must be a string"})
+                return True
+            code, resp = breach.update_incident_status(inc_id, new_st, caller["actor"], caller["role"])
+            _send_json(handler, code, resp)
+            return True
+
+        if len(parts) == 6 and parts[5] == "notes" and method == "POST":
+            body, err_code, err = _read_json_body(handler)
+            if err:
+                _send_json(handler, err_code, {"error": err})
+                return True
+            if set(body.keys()) - {"text"}:
+                _send_json(handler, 400, {"error": "unknown field in request body"})
+                return True
+            code, resp = breach.add_incident_note(inc_id, body.get("text", ""), caller["actor"], caller["role"])
+            _send_json(handler, code, resp)
+            return True
+
+        if len(parts) == 7 and parts[5] == "alerts" and parts[6] == "preview" and method == "GET":
+            code, resp = breach.preview_alerts(inc_id)
+            _send_json(handler, code, resp)
+            return True
+
+        if len(parts) == 7 and parts[5] == "alerts" and parts[6] == "send" and method == "POST":
+            code, resp = breach.send_alerts(inc_id, caller["actor"], caller["role"])
+            _send_json(handler, code, resp)
+            return True
+
+        if len(parts) == 6 and parts[5] == "report" and method == "GET":
+            code, resp = breach.generate_report(inc_id)
+            _send_json(handler, code, resp)
+            return True
+
+    return False
+
+
 def _match_seed_route(method: str, path: str) -> tuple[str, str | None] | None:
     parts = [unquote(seg) for seg in path.strip("/").split("/") if seg]
     if method == "GET":
@@ -1150,6 +1302,12 @@ def dispatch(handler, method: str) -> bool:
         if method == "GET" and path == "/retention":
             _send_static_file(
                 handler, os.path.join(STATIC_DIR, "retention.html"), "text/html; charset=utf-8"
+            )
+            return True
+
+        if method == "GET" and path == "/breach":
+            _send_static_file(
+                handler, os.path.join(STATIC_DIR, "breach.html"), "text/html; charset=utf-8"
             )
             return True
 
@@ -1253,8 +1411,21 @@ def dispatch(handler, method: str) -> bool:
                     return True
 
         original_out = handler.out
+        query_table = (
+            parse_qs(parsed.query).get("table", ["users"])[0]
+            if route_kind == "export"
+            else None
+        )
 
         def audited_out(status_code: int, obj: object) -> None:
+            breach.record_access_event(
+                caller=caller,
+                method=method,
+                path=path,
+                query_table=query_table,
+                status_code=status_code,
+                body_obj=obj,
+            )
             original_out(status_code, obj)
             row_count = _compute_row_count(route_kind, status_code, obj)
             audit.append(

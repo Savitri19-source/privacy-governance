@@ -259,3 +259,4 @@ td {
   padding: 16px 0 24px;
   border-top: 1px solid var(--border);
 }
+\n.nav-link-btn { text-decoration: none; }\n.nav-link-equal { text-align: center; text-decoration: none; display: inline-block; }\n

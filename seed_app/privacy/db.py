@@ -139,7 +139,7 @@ def init_db(db_path: str | None = None) -> None:
             "INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
             ("retention_master_switch", "on", now_iso),
         )
-        set_setting(conn, "schema_version", "5", now_iso)
+        set_setting(conn, "schema_version", "6", now_iso)
         pol_cnt = conn.execute(
             "SELECT COUNT(*) AS c FROM retention_policies WHERE name = 'inactive_customer'"
         ).fetchone()["c"]

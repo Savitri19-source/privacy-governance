@@ -36,3 +36,4 @@ th { background: #f6f8fa; }
 .result-box { background: #f6f8fa; border: 1px solid var(--border); padding: 10px; border-radius: 6px; overflow-x: auto; font-size: 0.83rem; margin-top: 10px; }
 .outbox-item { border: 1px solid var(--border); border-radius: 6px; padding: 10px; margin-bottom: 8px; background: #fafbfc; }
 .user-bar { display: flex; gap: 8px; align-items: center; }
+.nav-link-btn { text-decoration: none; }
