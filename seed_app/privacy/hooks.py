@@ -1,0 +1,763 @@
+"""HTTP request dispatch hook, RBAC enforcement, and governance API handlers."""
+
+import json
+import os
+import traceback
+from urllib.parse import parse_qs, unquote, urlparse
+
+from . import audit, auth, clock, config, consent, db, discovery, guidance
+
+STATIC_DIR = os.path.join(config.PRIVACY_DIR, "static")
+STATIC_WHITELIST = {
+    "consent.js": "application/javascript; charset=utf-8",
+    "consent.css": "text/css; charset=utf-8",
+    "lineage.js": "application/javascript; charset=utf-8",
+    "lineage.css": "text/css; charset=utf-8",
+}
+
+
+def _drain_request_body(handler) -> None:
+    if getattr(handler, "_pg_body_read", False):
+        return
+    raw_len = handler.headers.get("Content-Length")
+    if raw_len:
+        try:
+            n = int(raw_len)
+            if 0 < n <= config.MAX_JSON_BODY_BYTES:
+                handler._pg_body_read = True
+                handler.rfile.read(n)
+        except Exception:
+            pass
+
+
+def _send_json(
+    handler,
+    status_code: int,
+    obj: dict,
+    wrap_guidance: bool = True,
+    extra_headers: list[tuple[str, str]] | None = None,
+) -> None:
+    if status_code >= 400:
+        _drain_request_body(handler)
+    payload = guidance.wrap(obj) if wrap_guidance else obj
+    body = json.dumps(payload, indent=1).encode("utf-8")
+    handler.send_response(status_code)
+    handler.send_header("Content-Type", "application/json")
+    handler.send_header("X-Content-Type-Options", "nosniff")
+    handler.send_header("Cache-Control", "no-store")
+    if extra_headers:
+        for name, value in extra_headers:
+            handler.send_header(name, value)
+    handler.end_headers()
+    handler.wfile.write(body)
+
+
+def _read_json_body(handler) -> tuple[dict | None, int, str | None]:
+    ct_raw = handler.headers.get("Content-Type", "")
+    ct_type = ct_raw.split(";")[0].strip().lower()
+    if ct_type != "application/json":
+        return None, 415, "content-type must be application/json"
+
+    raw_len = handler.headers.get("Content-Length")
+    if raw_len is None:
+        return None, 400, "missing content-length"
+    try:
+        length = int(raw_len)
+    except ValueError:
+        return None, 400, "invalid content-length"
+    if length < 0 or length > config.MAX_JSON_BODY_BYTES:
+        return None, 400, "request body too large"
+    if length == 0:
+        return None, 400, "empty request body"
+
+    handler._pg_body_read = True
+    raw = handler.rfile.read(length)
+    try:
+        parsed = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None, 400, "invalid json body"
+
+    if not isinstance(parsed, dict):
+        return None, 400, "json object required"
+    return parsed, 200, None
+
+
+def _send_static_file(handler, filepath: str, content_type: str) -> None:
+    with open(filepath, "rb") as fh:
+        data = fh.read()
+    handler.send_response(200)
+    handler.send_header("Content-Type", content_type)
+    handler.send_header("Content-Security-Policy", "default-src 'self'")
+    handler.send_header("X-Content-Type-Options", "nosniff")
+    handler.send_header("Referrer-Policy", "no-referrer")
+    handler.send_header("Cache-Control", "no-store")
+    handler.end_headers()
+    handler.wfile.write(data)
+
+
+def _get_access_mode() -> str:
+    conn = db.get_connection()
+    try:
+        return db.get_setting(conn, "access_mode", "monitor") or "monitor"
+    finally:
+        conn.close()
+
+
+def _set_access_mode(mode: str, actor: str, actor_role: str) -> str:
+    conn = db.get_connection()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        db.set_setting(conn, "access_mode", mode, clock.now_iso())
+        conn.commit()
+    except Exception:
+        if conn.in_transaction:
+            conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+    audit.append(
+        actor=actor,
+        actor_role=actor_role,
+        event_type="mode_changed",
+        subject_user_id=None,
+        payload={"mode": mode},
+    )
+    return mode
+
+
+def _log_internal_error(exc: Exception) -> None:
+    log_path = config.get_app_log_path()
+    try:
+        os.makedirs(os.path.dirname(log_path), exist_ok=True)
+        tb = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+        with open(log_path, "a", encoding="utf-8") as fh:
+            fh.write(f"{clock.real_now_iso()} ERROR unhandled_exception\n{tb}\n")
+    except OSError:
+        pass
+
+
+def _handle_auth(handler, method: str, path: str, caller: dict) -> bool:
+    if path == "/auth/login" and method == "POST":
+        body, err_code, err = _read_json_body(handler)
+        if err:
+            _send_json(handler, err_code, {"error": err})
+            return True
+        username = body.get("username")
+        password = body.get("password")
+        if not isinstance(username, str) or not isinstance(password, str) or not username or not password:
+            _send_json(handler, 400, {"error": "username and password must be non-empty strings"})
+            return True
+        status, resp, token = auth.login(username, password, caller["ip"])
+        headers = []
+        if token is not None:
+            headers.append(
+                ("Set-Cookie", f"pg_session={token}; HttpOnly; SameSite=Strict; Path=/")
+            )
+        _send_json(handler, status, resp, extra_headers=headers)
+        return True
+
+    if path == "/auth/logout" and method == "POST":
+        resp = auth.logout(handler, caller)
+        headers = [("Set-Cookie", "pg_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0")]
+        _send_json(handler, 200, resp, extra_headers=headers)
+        return True
+
+    if path == "/auth/me" and method == "GET":
+        _send_json(
+            handler,
+            200,
+            {
+                "authenticated": caller["authenticated"],
+                "actor": caller["actor"],
+                "role": caller["role"],
+                "user_id": caller["user_id"],
+            },
+        )
+        return True
+
+    return False
+
+
+def _require_roles(handler, caller: dict, allowed_roles: set[str]) -> bool:
+    if not caller["authenticated"]:
+        _send_json(handler, 401, {"error": "authentication required"})
+        return False
+    if caller["role"] not in allowed_roles:
+        _send_json(handler, 403, {"error": "forbidden"})
+        return False
+    return True
+
+
+def _handle_governance(handler, method: str, path: str, query_str: str, caller: dict) -> bool:
+    if path == "/api/governance/health" and method == "GET":
+        _send_json(
+            handler,
+            200,
+            {
+                "status": "ok",
+                "mode": _get_access_mode(),
+                "effective_now": clock.now_iso(),
+            },
+        )
+        return True
+
+    if path == "/api/governance/limitations" and method == "GET":
+        _send_json(handler, 200, {"limitations": guidance.LIMITATIONS})
+        return True
+
+    if path == "/api/governance/mode":
+        if method == "GET":
+            if not _require_roles(handler, caller, {"admin", "dpo"}):
+                return True
+            _send_json(handler, 200, {"mode": _get_access_mode()})
+            return True
+        if method == "POST":
+            if not _require_roles(handler, caller, {"admin"}):
+                return True
+            body, err_code, err = _read_json_body(handler)
+            if err:
+                _send_json(handler, err_code, {"error": err})
+                return True
+            mode = body.get("mode")
+            if not isinstance(mode, str) or mode not in ("monitor", "enforce"):
+                _send_json(handler, 400, {"error": "mode must be 'monitor' or 'enforce'"})
+                return True
+            _set_access_mode(mode, caller["actor"], caller["role"])
+            _send_json(handler, 200, {"mode": mode})
+            return True
+
+    if path == "/api/governance/clock":
+        if method == "GET":
+            if not _require_roles(handler, caller, {"admin", "dpo"}):
+                return True
+            _send_json(handler, 200, clock.get_status())
+            return True
+        if method == "POST":
+            if not _require_roles(handler, caller, {"admin"}):
+                return True
+            body, err_code, err = _read_json_body(handler)
+            if err:
+                _send_json(handler, err_code, {"error": err})
+                return True
+            if body.get("reset") is True:
+                status = clock.reset(caller["actor"], caller["role"])
+                _send_json(handler, 200, status)
+                return True
+            if "advance_days" in body:
+                days = body["advance_days"]
+                if isinstance(days, bool) or not isinstance(days, int) or days < 0 or days > 3650:
+                    _send_json(handler, 400, {"error": "advance_days must be an integer between 0 and 3650"})
+                    return True
+                status = clock.advance_days(days, caller["actor"], caller["role"])
+                _send_json(handler, 200, status)
+                return True
+            _send_json(handler, 400, {"error": "provide advance_days or reset: true"})
+            return True
+
+    if path == "/api/governance/audit" and method == "GET":
+        if not _require_roles(handler, caller, {"admin", "dpo"}):
+            return True
+        qs = parse_qs(query_str, keep_blank_values=False)
+        try:
+            limit = int(qs.get("limit", ["50"])[0])
+            offset = int(qs.get("offset", ["0"])[0])
+        except ValueError:
+            _send_json(handler, 400, {"error": "limit and offset must be integers"})
+            return True
+        event_type = qs.get("event_type", [None])[0]
+        subject_user_id = qs.get("subject_user_id", [None])[0]
+        if subject_user_id is not None and not config.USER_ID_PATTERN.match(subject_user_id):
+            _send_json(handler, 400, {"error": "invalid subject_user_id"})
+            return True
+        entries = audit.query(
+            limit=limit,
+            offset=offset,
+            event_type=event_type,
+            subject_user_id=subject_user_id,
+        )
+        _send_json(handler, 200, {"entries": entries, "count": len(entries)})
+        return True
+
+    if path == "/api/governance/audit/verify" and method == "GET":
+        if not _require_roles(handler, caller, {"admin", "dpo"}):
+            return True
+        result = audit.verify()
+        audit.append(
+            actor=caller["actor"],
+            actor_role=caller["role"],
+            event_type="audit_verified",
+            subject_user_id=None,
+            payload={"valid": result["valid"], "entries": result["entries"]},
+        )
+        _send_json(handler, 200, result)
+        return True
+
+    if path.startswith("/api/governance/consent/"):
+        return _handle_consent(handler, method, path, query_str, caller)
+
+    if path.startswith("/api/governance/discovery/"):
+        return _handle_discovery(handler, method, path, query_str, caller)
+
+    if path.startswith("/api/governance/lineage/"):
+        return _handle_lineage(handler, method, path, query_str, caller)
+
+    return False
+
+
+def _handle_discovery(handler, method: str, path: str, query_str: str, caller: dict) -> bool:
+    if path == "/api/governance/discovery/unregistered" and method == "GET":
+        if not _require_roles(handler, caller, {"admin", "dpo"}):
+            return True
+        files = discovery.list_unregistered_files()
+        _send_json(handler, 200, {"files": files, "count": len(files)})
+        return True
+
+    if path == "/api/governance/discovery/run" and method == "POST":
+        if not caller["authenticated"]:
+            _send_json(handler, 401, {"error": "authentication required"})
+            return True
+        if caller["role"] not in ("customer", "dpo", "admin"):
+            _send_json(handler, 403, {"error": "forbidden"})
+            return True
+        body, err_code, err = _read_json_body(handler)
+        if err:
+            _send_json(handler, err_code, {"error": err})
+            return True
+        unknown_keys = set(body.keys()) - {"user_id"}
+        if unknown_keys:
+            _send_json(handler, 400, {"error": "unknown field in request body"})
+            return True
+        user_id = body.get("user_id")
+        if not isinstance(user_id, str) or not config.USER_ID_PATTERN.match(user_id):
+            _send_json(handler, 400, {"error": "invalid user_id"})
+            return True
+        if caller["role"] == "customer" and caller["user_id"] != user_id:
+            _send_json(handler, 403, {"error": "forbidden"})
+            return True
+        status_code, resp = discovery.run_discovery(user_id, caller["actor"], caller["role"])
+        _send_json(handler, status_code, resp)
+        return True
+
+    if path == "/api/governance/discovery/runs" and method == "GET":
+        if not caller["authenticated"]:
+            _send_json(handler, 401, {"error": "authentication required"})
+            return True
+        if caller["role"] not in ("customer", "dpo", "admin"):
+            _send_json(handler, 403, {"error": "forbidden"})
+            return True
+        qs = parse_qs(query_str, keep_blank_values=False)
+        req_uid = qs.get("user_id", [None])[0]
+        if req_uid is not None and not config.USER_ID_PATTERN.match(req_uid):
+            _send_json(handler, 400, {"error": "invalid user_id"})
+            return True
+        try:
+            limit = int(qs.get("limit", ["20"])[0])
+        except ValueError:
+            _send_json(handler, 400, {"error": "limit must be an integer"})
+            return True
+        if caller["role"] == "customer":
+            if req_uid is not None and req_uid != caller["user_id"]:
+                _send_json(handler, 403, {"error": "forbidden"})
+                return True
+            req_uid = caller["user_id"]
+        runs = discovery.list_runs(user_id=req_uid, limit=limit)
+        _send_json(handler, 200, {"runs": runs, "count": len(runs)})
+        return True
+
+    parts = [unquote(seg) for seg in path.strip("/").split("/") if seg]
+    if len(parts) == 5 and parts[:4] == ["api", "governance", "discovery", "runs"] and method == "GET":
+        if not caller["authenticated"]:
+            _send_json(handler, 401, {"error": "authentication required"})
+            return True
+        if caller["role"] not in ("customer", "dpo", "admin"):
+            _send_json(handler, 403, {"error": "forbidden"})
+            return True
+        try:
+            run_id = int(parts[4])
+        except ValueError:
+            _send_json(handler, 400, {"error": "invalid run_id"})
+            return True
+        detail = discovery.get_run_detail(run_id)
+        if detail is None:
+            _send_json(handler, 404, {"error": "run not found"})
+            return True
+        if caller["role"] == "customer" and detail["run"]["user_id"] != caller["user_id"]:
+            _send_json(handler, 403, {"error": "forbidden"})
+            return True
+        _send_json(handler, 200, detail)
+        return True
+
+    return False
+
+
+def _handle_lineage(handler, method: str, path: str, query_str: str, caller: dict) -> bool:
+    if path == "/api/governance/lineage/schema" and method == "GET":
+        if not _require_roles(handler, caller, {"admin", "dpo"}):
+            return True
+        _send_json(handler, 200, discovery.get_declared_schema_lineage())
+        return True
+
+    parts = [unquote(seg) for seg in path.strip("/").split("/") if seg]
+    if len(parts) == 4 and parts[:3] == ["api", "governance", "lineage"] and method == "GET":
+        user_id = parts[3]
+        if not config.USER_ID_PATTERN.match(user_id):
+            _send_json(handler, 400, {"error": "invalid user_id"})
+            return True
+        if not caller["authenticated"]:
+            _send_json(handler, 401, {"error": "authentication required"})
+            return True
+        if caller["role"] == "customer":
+            if caller["user_id"] != user_id:
+                _send_json(handler, 403, {"error": "forbidden"})
+                return True
+        elif caller["role"] not in ("dpo", "admin"):
+            _send_json(handler, 403, {"error": "forbidden"})
+            return True
+
+        qs = parse_qs(query_str, keep_blank_values=False)
+        run_id = None
+        if "run_id" in qs:
+            try:
+                run_id = int(qs["run_id"][0])
+            except ValueError:
+                _send_json(handler, 400, {"error": "run_id must be an integer"})
+                return True
+        graph = discovery.build_lineage_graph(user_id, run_id=run_id)
+        if graph is None:
+            _send_json(handler, 404, {"error": "no_discovery_run"})
+            return True
+        _send_json(handler, 200, graph)
+        return True
+
+    return False
+
+
+def _handle_consent(handler, method: str, path: str, query_str: str, caller: dict) -> bool:
+    if path == "/api/governance/consent/purposes" and method == "GET":
+        _send_json(
+            handler,
+            200,
+            {"purposes": consent.get_purposes(), "basis_note": consent.BASIS_NOTE},
+        )
+        return True
+
+    if path == "/api/governance/consent/summary" and method == "GET":
+        if not _require_roles(handler, caller, {"admin", "dpo"}):
+            return True
+        _send_json(handler, 200, consent.get_summary())
+        return True
+
+    if path == "/api/governance/consent/history" and method == "GET":
+        if not caller["authenticated"]:
+            _send_json(handler, 401, {"error": "authentication required"})
+            return True
+        qs = parse_qs(query_str, keep_blank_values=False)
+        req_uid = qs.get("user_id", [None])[0]
+        if req_uid is not None and not config.USER_ID_PATTERN.match(req_uid):
+            _send_json(handler, 400, {"error": "invalid user_id"})
+            return True
+        try:
+            limit = int(qs.get("limit", ["50"])[0])
+        except ValueError:
+            _send_json(handler, 400, {"error": "limit must be an integer"})
+            return True
+
+        if caller["role"] == "customer":
+            if req_uid is not None and req_uid != caller["user_id"]:
+                _send_json(handler, 403, {"error": "forbidden"})
+                return True
+            req_uid = caller["user_id"]
+        elif caller["role"] not in ("staff", "dpo", "admin"):
+            _send_json(handler, 403, {"error": "forbidden"})
+            return True
+
+        events = consent.get_history(user_id=req_uid, limit=limit)
+        _send_json(handler, 200, {"events": events, "count": len(events)})
+        return True
+
+    parts = [unquote(seg) for seg in path.strip("/").split("/") if seg]
+    if len(parts) == 5 and parts[:4] == ["api", "governance", "consent", "users"] and method == "GET":
+        target_uid = parts[4]
+        if not config.USER_ID_PATTERN.match(target_uid):
+            _send_json(handler, 400, {"error": "invalid user_id"})
+            return True
+        if not caller["authenticated"]:
+            _send_json(handler, 401, {"error": "authentication required"})
+            return True
+        if caller["role"] == "customer":
+            if caller["user_id"] != target_uid:
+                _send_json(handler, 403, {"error": "forbidden"})
+                return True
+        elif caller["role"] not in ("staff", "dpo", "admin"):
+            _send_json(handler, 403, {"error": "forbidden"})
+            return True
+        if not consent.user_exists(target_uid):
+            _send_json(handler, 404, {"error": "user not found"})
+            return True
+        _send_json(handler, 200, consent.get_user_consent_state(target_uid))
+        return True
+
+    if path in ("/api/governance/consent/grant", "/api/governance/consent/withdraw") and method == "POST":
+        action = "grant" if path.endswith("/grant") else "withdraw"
+        if not caller["authenticated"]:
+            _send_json(handler, 401, {"error": "authentication required"})
+            return True
+        body, err_code, err = _read_json_body(handler)
+        if err:
+            _send_json(handler, err_code, {"error": err})
+            return True
+        unknown_keys = set(body.keys()) - {"purpose_id", "user_id"}
+        if unknown_keys:
+            _send_json(handler, 400, {"error": "unknown field in request body"})
+            return True
+
+        purpose_id = body.get("purpose_id")
+        if not isinstance(purpose_id, str) or not purpose_id:
+            _send_json(handler, 400, {"error": "purpose_id must be a non-empty string"})
+            return True
+
+        req_uid = body.get("user_id")
+        if req_uid is not None and (not isinstance(req_uid, str) or not config.USER_ID_PATTERN.match(req_uid)):
+            _send_json(handler, 400, {"error": "invalid user_id"})
+            return True
+
+        role = caller["role"]
+        if role == "customer":
+            if req_uid is not None and req_uid != caller["user_id"]:
+                _send_json(handler, 403, {"error": "forbidden"})
+                return True
+            target_uid = caller["user_id"]
+            req_channel = handler.headers.get("X-PG-Channel", "api")
+            channel = "customer_ui" if req_channel == "customer_ui" else "api"
+        elif role in ("dpo", "admin"):
+            if action == "grant":
+                _send_json(handler, 403, {"error": "dpo or admin cannot grant consent on behalf of a user"})
+                return True
+            if not req_uid:
+                _send_json(handler, 400, {"error": "user_id is required"})
+                return True
+            target_uid = req_uid
+            channel = "dpo_on_behalf"
+        else:
+            _send_json(handler, 403, {"error": "forbidden"})
+            return True
+
+        status_code, resp = consent.record_change(
+            user_id=target_uid,
+            purpose_id=purpose_id,
+            action=action,
+            actor=caller["actor"],
+            actor_role=caller["role"],
+            channel=channel,
+        )
+        _send_json(handler, status_code, resp)
+        return True
+
+    return False
+
+
+def _match_seed_route(method: str, path: str) -> tuple[str, str | None] | None:
+    parts = [unquote(seg) for seg in path.strip("/").split("/") if seg]
+    if method == "GET":
+        if len(parts) == 3 and parts[:2] == ["api", "users"]:
+            return "users", parts[2]
+        if len(parts) == 3 and parts[:2] == ["api", "orders"]:
+            return "orders", parts[2]
+        if parts == ["api", "admin", "export"]:
+            return "export", None
+    elif method == "POST":
+        if len(parts) == 4 and parts[:3] == ["api", "marketing", "send"]:
+            return "marketing_send", parts[3]
+    return None
+
+
+def _is_seed_allowed(route_kind: str, target_user_id: str | None, caller: dict) -> tuple[bool, int, str]:
+    if not caller["authenticated"]:
+        return False, 401, "authentication required"
+    role = caller["role"]
+    if route_kind in ("users", "orders"):
+        if role in ("staff", "dpo", "admin"):
+            return True, 200, ""
+        if role == "customer" and caller["user_id"] == target_user_id:
+            return True, 200, ""
+        return False, 403, "forbidden"
+    if route_kind == "export":
+        if role in ("dpo", "admin"):
+            return True, 200, ""
+        return False, 403, "forbidden"
+    if route_kind == "marketing_send":
+        if role in ("staff", "dpo", "admin"):
+            return True, 200, ""
+        return False, 403, "forbidden"
+    return False, 403, "forbidden"
+
+
+def _compute_row_count(route_kind: str, status_code: int, obj: object) -> int | None:
+    if status_code >= 400:
+        return 0
+    if route_kind == "users":
+        return 1 if isinstance(obj, dict) and bool(obj) else 0
+    if route_kind in ("orders", "export"):
+        return len(obj) if isinstance(obj, list) else None
+    if route_kind == "marketing_send":
+        return 1 if status_code == 200 else 0
+    return None
+
+
+def dispatch(handler, method: str) -> bool:
+    """Intercept HTTP requests for auth, governance, mode enforcement, and audit logging."""
+    try:
+        parsed = urlparse(handler.path)
+        path = parsed.path
+
+        if method == "GET" and path == "/consent":
+            _send_static_file(
+                handler, os.path.join(STATIC_DIR, "consent.html"), "text/html; charset=utf-8"
+            )
+            return True
+
+        if method == "GET" and path == "/lineage":
+            _send_static_file(
+                handler, os.path.join(STATIC_DIR, "lineage.html"), "text/html; charset=utf-8"
+            )
+            return True
+
+        if method == "GET" and path.startswith("/static/"):
+            rel_name = path[len("/static/"):]
+            if "/" in rel_name or "\\" in rel_name or ".." in rel_name or rel_name not in STATIC_WHITELIST:
+                _send_json(handler, 404, {"error": "not found"}, wrap_guidance=False)
+                return True
+            _send_static_file(
+                handler, os.path.join(STATIC_DIR, rel_name), STATIC_WHITELIST[rel_name]
+            )
+            return True
+
+        caller = auth.resolve_caller(handler)
+        handler._pg_actor = caller["actor"] if caller["authenticated"] else "anonymous"
+        handler._pg_caller = caller
+
+        if path.startswith("/auth/"):
+            if _handle_auth(handler, method, path, caller):
+                return True
+            _send_json(handler, 404, {"error": "not found"})
+            return True
+
+        if path.startswith("/api/governance/"):
+            if _handle_governance(handler, method, path, parsed.query, caller):
+                return True
+            _send_json(handler, 404, {"error": "not found"})
+            return True
+
+        seed_match = _match_seed_route(method, path)
+        if seed_match is None:
+            return False
+
+        route_kind, target_user_id = seed_match
+        if target_user_id is not None and not config.USER_ID_PATTERN.match(target_user_id):
+            _send_json(handler, 400, {"error": "invalid user id"}, wrap_guidance=False)
+            return True
+
+        mode = _get_access_mode()
+        if mode == "enforce":
+            allowed, deny_code, deny_msg = _is_seed_allowed(route_kind, target_user_id, caller)
+            if not allowed:
+                audit.append(
+                    actor=caller["actor"],
+                    actor_role=caller["role"],
+                    event_type="api_denied",
+                    subject_user_id=target_user_id,
+                    payload={
+                        "authenticated": caller["authenticated"],
+                        "endpoint": path,
+                        "method": method,
+                        "status": deny_code,
+                        "mode": mode,
+                    },
+                )
+                _send_json(handler, deny_code, {"error": deny_msg}, wrap_guidance=False)
+                return True
+
+        consent_check_res = None
+        if route_kind == "marketing_send":
+            if consent.user_exists(target_user_id):
+                try:
+                    consent_check_res = consent.check(target_user_id, "marketing_sms")
+                except Exception as exc:
+                    _log_internal_error(exc)
+                    _send_json(
+                        handler,
+                        503,
+                        {"error": "consent_check_unavailable"},
+                        wrap_guidance=False,
+                    )
+                    return True
+                if not consent_check_res["allowed"]:
+                    audit.append(
+                        actor=caller["actor"],
+                        actor_role=caller["role"],
+                        event_type="consent_enforcement_block",
+                        subject_user_id=target_user_id,
+                        payload={
+                            "purpose": "marketing_sms",
+                            "status": consent_check_res["status"],
+                            "mode": mode,
+                        },
+                    )
+                    _send_json(
+                        handler,
+                        403,
+                        {
+                            "error": "consent_required",
+                            "purpose": "marketing_sms",
+                            "user_id": target_user_id,
+                            "status": consent_check_res["status"],
+                            "message": consent_check_res["reason"],
+                        },
+                        wrap_guidance=True,
+                    )
+                    return True
+
+        original_out = handler.out
+
+        def audited_out(status_code: int, obj: object) -> None:
+            original_out(status_code, obj)
+            row_count = _compute_row_count(route_kind, status_code, obj)
+            audit.append(
+                actor=caller["actor"],
+                actor_role=caller["role"],
+                event_type="api_access",
+                subject_user_id=target_user_id,
+                payload={
+                    "authenticated": caller["authenticated"],
+                    "endpoint": path,
+                    "method": method,
+                    "requested_user_id": target_user_id,
+                    "row_count": row_count,
+                    "status": status_code,
+                    "mode": mode,
+                },
+            )
+            if route_kind == "marketing_send" and consent_check_res is not None and status_code == 200:
+                audit.append(
+                    actor=caller["actor"],
+                    actor_role=caller["role"],
+                    event_type="consent_enforcement_allow",
+                    subject_user_id=target_user_id,
+                    payload={
+                        "purpose": "marketing_sms",
+                        "event_id": consent_check_res["event_id"],
+                        "mode": mode,
+                    },
+                )
+
+        handler.out = audited_out
+        return False
+    except Exception as exc:
+        _log_internal_error(exc)
+        parsed_path = urlparse(handler.path).path
+        if method == "POST" and parsed_path.startswith("/api/marketing/send/"):
+            _send_json(handler, 503, {"error": "consent_check_unavailable"}, wrap_guidance=False)
+            return True
+        _send_json(handler, 500, {"error": "internal error"}, wrap_guidance=False)
+        return True

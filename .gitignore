@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.env
+seed_app/governance.db
+seed_app/privacy/.audit_key
+.vscode/
+.idea/

@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy Consent Centre</title>
+  <link rel="stylesheet" href="/static/consent.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div>
+        <h1>Privacy Consent Centre</h1>
+        <p class="subtitle">Manage your data permissions purpose by purpose</p>
+      </div>
+      <div id="user-bar" class="user-bar hidden">
+        <span id="user-identity" class="badge"></span>
+        <button id="logout-btn" type="button" class="btn-secondary">Log out</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="status-banner" class="banner hidden" role="status" aria-live="polite"></div>
+
+    <section id="login-section" class="card">
+      <h2>Sign in</h2>
+      <p class="muted">Demo customer account: <code>cust_402</code> (synthetic data only).</p>
+      <form id="login-form" class="login-form">
+        <label for="username">Username</label>
+        <input id="username" name="username" type="text" value="cust_402" autocomplete="username" required>
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+        <button type="submit" class="btn-equal">Sign in</button>
+      </form>
+    </section>
+
+    <div id="dashboard" class="hidden">
+      <section class="section">
+        <div class="section-head">
+          <h2>Optional Consent Purposes</h2>
+          <span id="policy-version" class="muted"></span>
+        </div>
+        <p class="muted">Each permission is independent. Grant or withdraw any purpose in one click.</p>
+        <div id="consent-cards" class="cards-grid"></div>
+      </section>
+
+      <section class="section card demo-panel">
+        <div class="demo-tag">DEMO SIMULATION</div>
+        <h2>Test Live Enforcement</h2>
+        <p class="muted">
+          Simulates a staff member triggering <code>POST /api/marketing/send/&lt;your_id&gt;</code>
+          in the shop app. No real SMS is sent.
+        </p>
+        <button id="demo-sms-btn" type="button" class="btn-equal">
+          Simulate: staff sends me a marketing SMS
+        </button>
+        <pre id="demo-sms-result" class="result-box hidden" aria-live="polite"></pre>
+      </section>
+
+      <section class="section">
+        <h2>Non-Consent Purposes (Read-Only)</h2>
+        <p class="muted">
+          These purposes rely on contract or legitimate interest rather than consent, so they are not toggles.
+        </p>
+        <div id="readonly-cards" class="cards-grid"></div>
+      </section>
+
+      <section class="section card">
+        <h2>Consent Ledger History</h2>
+        <p id="history-empty" class="muted hidden">No consent events recorded yet.</p>
+        <div class="table-wrap">
+          <table id="history-table">
+            <thead>
+              <tr>
+                <th>Time (UTC)</th>
+                <th>Purpose</th>
+                <th>Action</th>
+                <th>Channel</th>
+                <th>Audit Seq</th>
+                <th>Audit Hash</th>
+              </tr>
+            </thead>
+            <tbody id="history-body"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="container">
+      <p id="disclaimer-text" class="muted"></p>
+    </div>
+  </footer>
+
+  <script src="/static/consent.js"></script>
+</body>
+</html>

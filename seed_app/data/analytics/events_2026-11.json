@@ -1,0 +1,322 @@
+[
+ {
+  "event": "offer_click",
+  "user": "user_286",
+  "device": "web",
+  "phone_hash_hint": "099999-10286",
+  "city": "Belagavi",
+  "ts": "2026-11-02T11:00:00"
+ },
+ {
+  "event": "page_view",
+  "user": "user_142",
+  "device": "ios",
+  "phone_hash_hint": "099999-10142",
+  "city": "Dharwad",
+  "ts": "2026-11-02T11:00:00"
+ },
+ {
+  "event": "offer_click",
+  "user": "user_460",
+  "device": "ios",
+  "phone_hash_hint": "099999-10460",
+  "city": "Pune",
+  "ts": "2026-11-19T11:00:00"
+ },
+ {
+  "event": "checkout",
+  "user": "user_283",
+  "device": "ios",
+  "phone_hash_hint": "099999-10283",
+  "city": "Dharwad",
+  "ts": "2026-11-28T11:00:00"
+ },
+ {
+  "event": "checkout",
+  "user": "user_115",
+  "device": "web",
+  "phone_hash_hint": "099999-10115",
+  "city": "Dharwad",
+  "ts": "2026-11-26T11:00:00"
+ },
+ {
+  "event": "offer_click",
+  "user": "user_028",
+  "device": "android",
+  "phone_hash_hint": "099999-10028",
+  "city": "Mysuru",
+  "ts": "2026-11-14T11:00:00"
+ },
+ {
+  "event": "offer_click",
+  "user": "user_201",
+  "device": "ios",
+  "phone_hash_hint": "099999-10201",
+  "city": "Bengaluru",
+  "ts": "2026-11-14T11:00:00"
+ },
+ {
+  "event": "checkout",
+  "user": "user_288",
+  "device": "android",
+  "phone_hash_hint": "099999-10288",
+  "city": "Bengaluru",
+  "ts": "2026-11-25T11:00:00"
+ },
+ {
+  "event": "page_view",
+  "user": "user_422",
+  "device": "ios",
+  "phone_hash_hint": "099999-10422",
+  "city": "Hubballi",
+  "ts": "2026-11-09T11:00:00"
+ },
+ {
+  "event": "checkout",
+  "user": "user_136",
+  "device": "web",
+  "phone_hash_hint": "099999-10136",
+  "city": "Mysuru",
+  "ts": "2026-11-15T11:00:00"
+ },
+ {
+  "event": "offer_click",
+  "user": "user_214",
+  "device": "ios",
+  "phone_hash_hint": "099999-10214",
+  "city": "Bengaluru",
+  "ts": "2026-11-09T11:00:00"
+ },
+ {
+  "event": "add_to_cart",
+  "user": "user_470",
+  "device": "web",
+  "phone_hash_hint": "099999-10470",
+  "city": "Dharwad",
+  "ts": "2026-11-12T11:00:00"
+ },
+ {
+  "event": "offer_click",
+  "user": "user_075",
+  "device": "web",
+  "phone_hash_hint": "099999-10075",
+  "city": "Bengaluru",
+  "ts": "2026-11-28T11:00:00"
+ },
+ {
+  "event": "offer_click",
+  "user": "user_253",
+  "device": "web",
+  "phone_hash_hint": "099999-10253",
+  "city": "Bengaluru",
+  "ts": "2026-11-28T11:00:00"
+ },
+ {
+  "event": "page_view",
+  "user": "user_022",
+  "device": "web",
+  "phone_hash_hint": "099999-10022",
+  "city": "Dharwad",
+  "ts": "2026-11-10T11:00:00"
+ },
+ {
+  "event": "page_view",
+  "user": "user_478",
+  "device": "android",
+  "phone_hash_hint": "099999-10478",
+  "city": "Hubballi",
+  "ts": "2026-11-12T11:00:00"
+ },
+ {
+  "event": "add_to_cart",
+  "user": "user_063",
+  "device": "ios",
+  "phone_hash_hint": "099999-10063",
+  "city": "Belagavi",
+  "ts": "2026-11-15T11:00:00"
+ },
+ {
+  "event": "add_to_cart",
+  "user": "user_161",
+  "device": "android",
+  "phone_hash_hint": "099999-10161",
+  "city": "Mysuru",
+  "ts": "2026-11-22T11:00:00"
+ },
+ {
+  "event": "checkout",
+  "user": "user_407",
+  "device": "web",
+  "phone_hash_hint": "099999-10407",
+  "city": "Delhi",
+  "ts": "2026-11-15T11:00:00"
+ },
+ {
+  "event": "offer_click",
+  "user": "user_390",
+  "device": "ios",
+  "phone_hash_hint": "099999-10390",
+  "city": "Hubballi",
+  "ts": "2026-11-25T11:00:00"
+ },
+ {
+  "event": "offer_click",
+  "user": "user_445",
+  "device": "web",
+  "phone_hash_hint": "099999-10445",
+  "city": "Dharwad",
+  "ts": "2026-11-17T11:00:00"
+ },
+ {
+  "event": "offer_click",
+  "user": "user_308",
+  "device": "web",
+  "phone_hash_hint": "099999-10308",
+  "city": "Bengaluru",
+  "ts": "2026-11-24T11:00:00"
+ },
+ {
+  "event": "page_view",
+  "user": "user_485",
+  "device": "web",
+  "phone_hash_hint": "099999-10485",
+  "city": "Delhi",
+  "ts": "2026-11-19T11:00:00"
+ },
+ {
+  "event": "offer_click",
+  "user": "user_056",
+  "device": "android",
+  "phone_hash_hint": "099999-10056",
+  "city": "Hubballi",
+  "ts": "2026-11-06T11:00:00"
+ },
+ {
+  "event": "checkout",
+  "user": "user_207",
+  "device": "web",
+  "phone_hash_hint": "099999-10207",
+  "city": "Delhi",
+  "ts": "2026-11-10T11:00:00"
+ },
+ {
+  "event": "offer_click",
+  "user": "user_442",
+  "device": "android",
+  "phone_hash_hint": "099999-10442",
+  "city": "Mysuru",
+  "ts": "2026-11-28T11:00:00"
+ },
+ {
+  "event": "page_view",
+  "user": "user_319",
+  "device": "ios",
+  "phone_hash_hint": "099999-10319",
+  "city": "Delhi",
+  "ts": "2026-11-27T11:00:00"
+ },
+ {
+  "event": "page_view",
+  "user": "user_264",
+  "device": "android",
+  "phone_hash_hint": "099999-10264",
+  "city": "Mysuru",
+  "ts": "2026-11-01T11:00:00"
+ },
+ {
+  "event": "checkout",
+  "user": "user_154",
+  "device": "ios",
+  "phone_hash_hint": "099999-10154",
+  "city": "Bengaluru",
+  "ts": "2026-11-03T11:00:00"
+ },
+ {
+  "event": "add_to_cart",
+  "user": "user_376",
+  "device": "android",
+  "phone_hash_hint": "099999-10376",
+  "city": "Bengaluru",
+  "ts": "2026-11-19T11:00:00"
+ },
+ {
+  "event": "add_to_cart",
+  "user": "user_254",
+  "device": "ios",
+  "phone_hash_hint": "099999-10254",
+  "city": "Belagavi",
+  "ts": "2026-11-09T11:00:00"
+ },
+ {
+  "event": "add_to_cart",
+  "user": "user_496",
+  "device": "ios",
+  "phone_hash_hint": "099999-10496",
+  "city": "Bengaluru",
+  "ts": "2026-11-05T11:00:00"
+ },
+ {
+  "event": "checkout",
+  "user": "user_307",
+  "device": "web",
+  "phone_hash_hint": "099999-10307",
+  "city": "Belagavi",
+  "ts": "2026-11-05T11:00:00"
+ },
+ {
+  "event": "offer_click",
+  "user": "user_450",
+  "device": "ios",
+  "phone_hash_hint": "099999-10450",
+  "city": "Delhi",
+  "ts": "2026-11-23T11:00:00"
+ },
+ {
+  "event": "page_view",
+  "user": "user_087",
+  "device": "android",
+  "phone_hash_hint": "099999-10087",
+  "city": "Delhi",
+  "ts": "2026-11-08T11:00:00"
+ },
+ {
+  "event": "page_view",
+  "user": "user_317",
+  "device": "android",
+  "phone_hash_hint": "099999-10317",
+  "city": "Pune",
+  "ts": "2026-11-26T11:00:00"
+ },
+ {
+  "event": "checkout",
+  "user": "user_055",
+  "device": "android",
+  "phone_hash_hint": "099999-10055",
+  "city": "Dharwad",
+  "ts": "2026-11-16T11:00:00"
+ },
+ {
+  "event": "checkout",
+  "user": "user_337",
+  "device": "web",
+  "phone_hash_hint": "099999-10337",
+  "city": "Delhi",
+  "ts": "2026-11-09T11:00:00"
+ },
+ {
+  "event": "add_to_cart",
+  "user": "user_421",
+  "device": "ios",
+  "phone_hash_hint": "099999-10421",
+  "city": "Mysuru",
+  "ts": "2026-11-19T11:00:00"
+ },
+ {
+  "event": "add_to_cart",
+  "user": "user_497",
+  "device": "android",
+  "phone_hash_hint": "099999-10497",
+  "city": "Pune",
+  "ts": "2026-11-22T11:00:00"
+ }
+]

@@ -1,0 +1,569 @@
+{
+ "user_029": {
+  "name": "Lakshmi Hegde",
+  "email": "lakshmi.hegde29@example.com",
+  "cart": [
+   "Wireless mouse"
+  ]
+ },
+ "user_361": {
+  "name": "Venkatesh Kamat",
+  "email": "venkatesh.kamat361@example.com",
+  "cart": [
+   "Notebook set"
+  ]
+ },
+ "user_065": {
+  "name": "Priya Singh",
+  "email": "priya.singh65@example.com",
+  "cart": [
+   "Water bottle"
+  ]
+ },
+ "user_240": {
+  "name": "Suresh Kamat",
+  "email": "suresh.kamat240@example.com",
+  "cart": [
+   "Tiffin box"
+  ]
+ },
+ "user_153": {
+  "name": "Divya Hegde",
+  "email": "divya.hegde153@example.com",
+  "cart": [
+   "Study lamp"
+  ]
+ },
+ "user_077": {
+  "name": "Arjun Khan",
+  "email": "arjun.khan77@example.com",
+  "cart": [
+   "Yoga mat"
+  ]
+ },
+ "user_221": {
+  "name": "Meera Nair",
+  "email": "meera.nair221@example.com",
+  "cart": [
+   "Headphones"
+  ]
+ },
+ "user_357": {
+  "name": "Isha Desai",
+  "email": "isha.desai357@example.com",
+  "cart": [
+   "Cotton kurta"
+  ]
+ },
+ "user_073": {
+  "name": "Rohan Naik",
+  "email": "rohan.naik73@example.com",
+  "cart": [
+   "Water bottle"
+  ]
+ },
+ "user_392": {
+  "name": "Shweta Iyer",
+  "email": "shweta.iyer392@example.com",
+  "cart": [
+   "Cotton kurta"
+  ]
+ },
+ "user_217": {
+  "name": "Sneha Verma",
+  "email": "sneha.verma217@example.com",
+  "cart": [
+   "Wireless mouse"
+  ]
+ },
+ "user_408": {
+  "name": "Arjun Iyer",
+  "email": "arjun.iyer408@example.com",
+  "cart": [
+   "Cotton kurta"
+  ]
+ },
+ "user_373": {
+  "name": "Vivaan Naik",
+  "email": "vivaan.naik373@example.com",
+  "cart": [
+   "Backpack"
+  ]
+ },
+ "user_132": {
+  "name": "Priya Shetty",
+  "email": "priya.shetty132@example.com",
+  "cart": [
+   "Desk organiser"
+  ]
+ },
+ "user_351": {
+  "name": "Suresh Kamat",
+  "email": "suresh.kamat351@example.com",
+  "cart": [
+   "Water bottle"
+  ]
+ },
+ "user_296": {
+  "name": "Aditya Khan",
+  "email": "aditya.khan296@example.com",
+  "cart": [
+   "Notebook set"
+  ]
+ },
+ "user_473": {
+  "name": "Pooja Joshi",
+  "email": "pooja.joshi473@example.com",
+  "cart": [
+   "Tiffin box"
+  ]
+ },
+ "user_260": {
+  "name": "Kavya Hegde",
+  "email": "kavya.hegde260@example.com",
+  "cart": [
+   "Water bottle"
+  ]
+ },
+ "user_192": {
+  "name": "Rahul Singh",
+  "email": "rahul.singh192@example.com",
+  "cart": [
+   "Headphones"
+  ]
+ },
+ "user_275": {
+  "name": "Harpreet Naik",
+  "email": "harpreet.naik275@example.com",
+  "cart": [
+   "Cotton kurta"
+  ]
+ },
+ "user_327": {
+  "name": "Suresh Patil",
+  "email": "suresh.patil327@example.com",
+  "cart": [
+   "Cotton kurta"
+  ]
+ },
+ "user_185": {
+  "name": "Anita Naik",
+  "email": "anita.naik185@example.com",
+  "cart": [
+   "Desk organiser"
+  ]
+ },
+ "user_467": {
+  "name": "Rohan Gowda",
+  "email": "rohan.gowda467@example.com",
+  "cart": [
+   "Desk organiser"
+  ]
+ },
+ "user_119": {
+  "name": "Venkatesh Singh",
+  "email": "venkatesh.singh119@example.com",
+  "cart": [
+   "Wireless mouse"
+  ]
+ },
+ "user_030": {
+  "name": "Lakshmi Singh",
+  "email": "lakshmi.singh30@example.com",
+  "cart": [
+   "Headphones"
+  ]
+ },
+ "user_297": {
+  "name": "Manjunath Desai",
+  "email": "manjunath.desai297@example.com",
+  "cart": [
+   "Cotton kurta"
+  ]
+ },
+ "user_407": {
+  "name": "Farhan Naik",
+  "email": "farhan.naik407@example.com",
+  "cart": [
+   "Notebook set"
+  ]
+ },
+ "user_057": {
+  "name": "Vivaan Desai",
+  "email": "vivaan.desai57@example.com",
+  "cart": [
+   "Desk organiser"
+  ]
+ },
+ "user_457": {
+  "name": "Harpreet Rao",
+  "email": "harpreet.rao457@example.com",
+  "cart": [
+   "Backpack"
+  ]
+ },
+ "user_091": {
+  "name": "Aditya Pawar",
+  "email": "aditya.pawar91@example.com",
+  "cart": [
+   "Notebook set"
+  ]
+ },
+ "user_313": {
+  "name": "Basavaraj Rao",
+  "email": "basavaraj.rao313@example.com",
+  "cart": [
+   "Cotton kurta"
+  ]
+ },
+ "user_148": {
+  "name": "Nikhil Patil",
+  "email": "nikhil.patil148@example.com",
+  "cart": [
+   "Yoga mat"
+  ]
+ },
+ "user_143": {
+  "name": "Venkatesh Rao",
+  "email": "venkatesh.rao143@example.com",
+  "cart": [
+   "Desk organiser"
+  ]
+ },
+ "user_026": {
+  "name": "Gurpreet Sharma",
+  "email": "gurpreet.sharma26@example.com",
+  "cart": [
+   "Tiffin box"
+  ]
+ },
+ "user_400": {
+  "name": "Sneha Bhat",
+  "email": "sneha.bhat400@example.com",
+  "cart": [
+   "Desk organiser"
+  ]
+ },
+ "user_300": {
+  "name": "Shweta Desai",
+  "email": "shweta.desai300@example.com",
+  "cart": [
+   "Desk organiser"
+  ]
+ },
+ "user_183": {
+  "name": "Ananya Hegde",
+  "email": "ananya.hegde183@example.com",
+  "cart": [
+   "Desk organiser"
+  ]
+ },
+ "user_251": {
+  "name": "Sanjay Reddy",
+  "email": "sanjay.reddy251@example.com",
+  "cart": [
+   "Notebook set"
+  ]
+ },
+ "user_136": {
+  "name": "Basavaraj Nair",
+  "email": "basavaraj.nair136@example.com",
+  "cart": [
+   "Tiffin box"
+  ]
+ },
+ "user_299": {
+  "name": "Rahul Pawar",
+  "email": "rahul.pawar299@example.com",
+  "cart": [
+   "Water bottle"
+  ]
+ },
+ "user_095": {
+  "name": "Harpreet Bhat",
+  "email": "harpreet.bhat95@example.com",
+  "cart": [
+   "Desk organiser"
+  ]
+ },
+ "user_151": {
+  "name": "Zoya Nair",
+  "email": "zoya.nair151@example.com",
+  "cart": [
+   "Water bottle"
+  ]
+ },
+ "user_310": {
+  "name": "Lakshmi Hegde",
+  "email": "lakshmi.hegde310@example.com",
+  "cart": [
+   "Yoga mat"
+  ]
+ },
+ "user_019": {
+  "name": "Farhan Patil",
+  "email": "farhan.patil19@example.com",
+  "cart": [
+   "Desk organiser"
+  ]
+ },
+ "user_389": {
+  "name": "Farhan Desai",
+  "email": "farhan.desai389@example.com",
+  "cart": [
+   "Cotton kurta"
+  ]
+ },
+ "user_411": {
+  "name": "Kavya Kulkarni",
+  "email": "kavya.kulkarni411@example.com",
+  "cart": [
+   "Tiffin box"
+  ]
+ },
+ "user_245": {
+  "name": "Diya Singh",
+  "email": "diya.singh245@example.com",
+  "cart": [
+   "Desk organiser"
+  ]
+ },
+ "user_146": {
+  "name": "Diya Shetty",
+  "email": "diya.shetty146@example.com",
+  "cart": [
+   "Headphones"
+  ]
+ },
+ "user_121": {
+  "name": "Aditya Sharma",
+  "email": "aditya.sharma121@example.com",
+  "cart": [
+   "Tiffin box"
+  ]
+ },
+ "user_347": {
+  "name": "Rahul Kamat",
+  "email": "rahul.kamat347@example.com",
+  "cart": [
+   "Cotton kurta"
+  ]
+ },
+ "user_474": {
+  "name": "Aditya Patil",
+  "email": "aditya.patil474@example.com",
+  "cart": [
+   "Cotton kurta"
+  ]
+ },
+ "user_232": {
+  "name": "Rohan Naik",
+  "email": "rohan.naik232@example.com",
+  "cart": [
+   "Wireless mouse"
+  ]
+ },
+ "user_253": {
+  "name": "Lakshmi Bhat",
+  "email": "lakshmi.bhat253@example.com",
+  "cart": [
+   "Notebook set"
+  ]
+ },
+ "user_035": {
+  "name": "Lakshmi Joshi",
+  "email": "lakshmi.joshi35@example.com",
+  "cart": [
+   "Desk organiser"
+  ]
+ },
+ "user_475": {
+  "name": "Aditya Kulkarni",
+  "email": "aditya.kulkarni475@example.com",
+  "cart": [
+   "Backpack"
+  ]
+ },
+ "user_271": {
+  "name": "Divya Desai",
+  "email": "divya.desai271@example.com",
+  "cart": [
+   "Study lamp"
+  ]
+ },
+ "user_384": {
+  "name": "Imran Reddy",
+  "email": "imran.reddy384@example.com",
+  "cart": [
+   "Water bottle"
+  ]
+ },
+ "user_167": {
+  "name": "Meera Hegde",
+  "email": "meera.hegde167@example.com",
+  "cart": [
+   "Water bottle"
+  ]
+ },
+ "user_255": {
+  "name": "Vivaan Joshi",
+  "email": "vivaan.joshi255@example.com",
+  "cart": [
+   "Backpack"
+  ]
+ },
+ "user_220": {
+  "name": "Gurpreet Verma",
+  "email": "gurpreet.verma220@example.com",
+  "cart": [
+   "Headphones"
+  ]
+ },
+ "user_038": {
+  "name": "Imran Nair",
+  "email": "imran.nair38@example.com",
+  "cart": [
+   "Wireless mouse"
+  ]
+ },
+ "user_002": {
+  "name": "Suresh Patil",
+  "email": "suresh.patil2@example.com",
+  "cart": [
+   "Wireless mouse"
+  ]
+ },
+ "user_130": {
+  "name": "Manjunath Nair",
+  "email": "manjunath.nair130@example.com",
+  "cart": [
+   "Notebook set"
+  ]
+ },
+ "user_115": {
+  "name": "Anita Singh",
+  "email": "anita.singh115@example.com",
+  "cart": [
+   "Desk organiser"
+  ]
+ },
+ "user_459": {
+  "name": "Imran Shetty",
+  "email": "imran.shetty459@example.com",
+  "cart": [
+   "Notebook set"
+  ]
+ },
+ "user_272": {
+  "name": "Divya Desai",
+  "email": "divya.desai272@example.com",
+  "cart": [
+   "Tiffin box"
+  ]
+ },
+ "user_099": {
+  "name": "Nikhil Reddy",
+  "email": "nikhil.reddy99@example.com",
+  "cart": [
+   "Study lamp"
+  ]
+ },
+ "user_453": {
+  "name": "Meera Reddy",
+  "email": "meera.reddy453@example.com",
+  "cart": [
+   "Notebook set"
+  ]
+ },
+ "user_456": {
+  "name": "Gurpreet Iyer",
+  "email": "gurpreet.iyer456@example.com",
+  "cart": [
+   "Desk organiser"
+  ]
+ },
+ "user_493": {
+  "name": "Anita Khan",
+  "email": "anita.khan493@example.com",
+  "cart": [
+   "Notebook set"
+  ]
+ },
+ "user_010": {
+  "name": "Basavaraj Patil",
+  "email": "basavaraj.patil10@example.com",
+  "cart": [
+   "Headphones"
+  ]
+ },
+ "user_219": {
+  "name": "Zoya Joshi",
+  "email": "zoya.joshi219@example.com",
+  "cart": [
+   "Yoga mat"
+  ]
+ },
+ "user_004": {
+  "name": "Meera Singh",
+  "email": "meera.singh4@example.com",
+  "cart": [
+   "Notebook set"
+  ]
+ },
+ "user_188": {
+  "name": "Arjun Verma",
+  "email": "arjun.verma188@example.com",
+  "cart": [
+   "Yoga mat"
+  ]
+ },
+ "user_440": {
+  "name": "Ananya Hegde",
+  "email": "ananya.hegde440@example.com",
+  "cart": [
+   "Notebook set"
+  ]
+ },
+ "user_383": {
+  "name": "Manjunath Mehta",
+  "email": "manjunath.mehta383@example.com",
+  "cart": [
+   "Notebook set"
+  ]
+ },
+ "user_063": {
+  "name": "Sanjay Iyer",
+  "email": "sanjay.iyer63@example.com",
+  "cart": [
+   "Tiffin box"
+  ]
+ },
+ "user_298": {
+  "name": "Kavya Bhat",
+  "email": "kavya.bhat298@example.com",
+  "cart": [
+   "Notebook set"
+  ]
+ },
+ "user_318": {
+  "name": "Zoya Patil",
+  "email": "zoya.patil318@example.com",
+  "cart": [
+   "Tiffin box"
+  ]
+ },
+ "user_269": {
+  "name": "Vivaan Kulkarni",
+  "email": "vivaan.kulkarni269@example.com",
+  "cart": [
+   "Cotton kurta"
+  ]
+ },
+ "user_402": {
+  "name": "Ananya Kulkarni",
+  "email": "ananya.kulkarni402@example.com",
+  "cart": [
+   "Notebook set"
+  ]
+ }
+}

@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Data Discovery &amp; Lineage Map</title>
+  <link rel="stylesheet" href="/static/lineage.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div>
+        <h1>Data Discovery &amp; Lineage Map</h1>
+        <p class="subtitle">Read-only subject mapping across SQLite tables, logs, and files</p>
+      </div>
+      <div id="user-bar" class="user-bar hidden">
+        <span id="user-identity" class="badge"></span>
+        <button id="logout-btn" type="button" class="btn">Log out</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="status-banner" class="banner hidden" role="status" aria-live="polite"></div>
+
+    <section id="login-section" class="card">
+      <h2>Sign in (DPO / Admin)</h2>
+      <p class="muted">Demo accounts: <code>dpo1</code> or <code>admin1</code> (synthetic data only).</p>
+      <form id="login-form" class="login-form">
+        <label for="username">Username</label>
+        <input id="username" name="username" type="text" value="dpo1" autocomplete="username" required>
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+        <button type="submit" class="btn btn-primary">Sign in</button>
+      </form>
+    </section>
+
+    <div id="workspace" class="hidden">
+      <section class="card controls-bar">
+        <div class="control-group">
+          <label for="subject-id">Subject User ID</label>
+          <input id="subject-id" type="text" value="user_402" placeholder="user_402">
+        </div>
+        <button id="run-btn" type="button" class="btn btn-primary">Run discovery</button>
+        <div class="control-group">
+          <label for="run-select">Run History</label>
+          <select id="run-select"></select>
+        </div>
+      </section>
+
+      <section id="summary-strip" class="summary-strip hidden">
+        <div class="stat-box">
+          <span class="stat-label">Confirmed records</span>
+          <strong id="stat-confirmed">0</strong>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">Possible (needs review)</span>
+          <strong id="stat-possible">0</strong>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">Layers covered</span>
+          <strong id="stat-layers">-</strong>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">Scan errors</span>
+          <strong id="stat-errors">0</strong>
+        </div>
+      </section>
+
+      <section class="graph-layout">
+        <div class="card graph-card">
+          <div class="section-head">
+            <h2>Lineage Graph</h2>
+            <div class="legend muted">
+              <span>&#9679; Observed (solid)</span>
+              <span>&#9675; Declared not found (dashed)</span>
+              <span>&#9888; Unregistered / Error</span>
+            </div>
+          </div>
+          <p id="graph-empty" class="muted">Run discovery or select a previous run to view the lineage graph.</p>
+          <div class="svg-scroll">
+            <svg id="lineage-svg" width="940" height="520" role="img" aria-label="Personal data lineage graph"></svg>
+          </div>
+        </div>
+
+        <aside id="node-panel" class="card side-panel hidden" aria-live="polite">
+          <h3 id="panel-title">Node Details</h3>
+          <p id="panel-meta" class="muted"></p>
+          <div id="panel-findings"></div>
+        </aside>
+      </section>
+
+      <section class="card">
+        <h2>Accessible Findings &amp; Locations Table</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Node / Location</th>
+                <th>Layer</th>
+                <th>Status</th>
+                <th>Confirmed</th>
+                <th>Possible</th>
+                <th>Fields Found</th>
+              </tr>
+            </thead>
+            <tbody id="nodes-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="container">
+      <p id="disclaimer-text" class="muted"></p>
+      <details>
+        <summary>System Limitations</summary>
+        <ul id="limitations-list" class="muted"></ul>
+      </details>
+    </div>
+  </footer>
+
+  <script src="/static/lineage.js"></script>
+</body>
+</html>
