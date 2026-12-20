@@ -160,7 +160,9 @@ class Stage8EdgeCaseTests(unittest.TestCase):
             gconn.execute("UPDATE retention_schedules SET status='executing' WHERE id=?", (sid,))
             gconn.commit()
             gconn.close()
-            _, plan = env.request("POST", "/api/governance/erasure/plan", {"user_id": "user_402", "mode": "anonymise"}, headers={"Authorization": f"Bearer {dpo_tok}"})
+            _, plan = privacy.erasure.plan(
+                "user_402", "anonymise", "system:retention", "system", trigger="retention"
+            )
             c_prem, _ = privacy.erasure.execute(
                 plan_id=plan["plan_id"],
                 actor="system:retention",
