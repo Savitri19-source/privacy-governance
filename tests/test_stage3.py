@@ -537,7 +537,7 @@ class Stage3DiscoveryLineageTests(unittest.TestCase):
     def test_15_lineage_page_and_test_16_guidance(self):
         s_p, hdrs, _, _ = self.request("GET", "/lineage")
         self.assertEqual(s_p, 200)
-        self.assertEqual(hdrs.get("Content-Security-Policy"), "default-src 'self'")
+        self.assertIn("default-src 'self'", hdrs.get("Content-Security-Policy", ""))
 
         js_path = os.path.join(ORIG_SEED_APP_DIR, "privacy", "static", "lineage.js")
         with open(js_path, "r", encoding="utf-8") as fh:

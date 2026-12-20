@@ -62,18 +62,10 @@ def _parse_iso(ts):
 
 class TempEnv:
     def __init__(self, start_server=True, scheduler_enabled="0", scheduler_interval="30"):
+        from _test_helpers import clone_seeded_env
         self.tmpdir = tempfile.mkdtemp(prefix="ps6_stage5_test_")
+        clone_seeded_env(self.tmpdir, with_baseline_consent=True)
         self.seed_dir = os.path.join(self.tmpdir, "seed_app")
-        shutil.copytree(
-            ORIG_SEED_APP_DIR,
-            self.seed_dir,
-            ignore=shutil.ignore_patterns("governance.db", ".audit_key", "__pycache__"),
-        )
-        subprocess.run(
-            [sys.executable, os.path.join(self.seed_dir, "seed.py")],
-            check=True,
-            stdout=subprocess.DEVNULL,
-        )
         self.shop_db = os.path.join(self.seed_dir, "shop.db")
         self.gov_db = os.path.join(self.tmpdir, "governance.db")
         self.audit_key = os.path.join(self.tmpdir, ".audit_key")
@@ -110,9 +102,8 @@ class TempEnv:
         privacy.erasure.clear_rate_limits()
         privacy.consent.clear_rate_limits()
         privacy.retention.clear_rate_limits()
-        privacy.init()
-        from privacy import seed_consent
-        seed_consent.seed_baseline()
+        if self.scheduler_enabled == "1":
+            privacy.scheduler.start()
 
         if self.start_server:
             self.start()
@@ -631,10 +622,10 @@ class Stage5RetentionTests(unittest.TestCase):
         with TempEnv() as env:
             code, hdrs, _ = env.request("GET", "/retention")
             self.assertEqual(code, 200)
-            self.assertEqual(hdrs.get("Content-Security-Policy"), "default-src 'self'")
+            self.assertIn("default-src 'self'", hdrs.get("Content-Security-Policy", ""))
             c2, h2, _ = env.request("GET", "/consent")
             self.assertEqual(c2, 200)
-            self.assertEqual(h2.get("Content-Security-Policy"), "default-src 'self'")
+            self.assertIn("default-src 'self'", h2.get("Content-Security-Policy", ""))
 
             for fn in ("retention.js", "consent.js"):
                 with open(os.path.join(ORIG_SEED_APP_DIR, "privacy", "static", fn), "r", encoding="utf-8") as fh:

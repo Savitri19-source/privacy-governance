@@ -3,10 +3,22 @@
 import html
 import json
 import os
+import re
+import secrets
 import traceback
 from urllib.parse import parse_qs, unquote, urlparse
 
 from . import audit, auth, breach, breach_config, clock, config, consent, dashboard, db, discovery, erasure, guidance, notifications, retention, scheduler
+
+STRICT_CSP = (
+    "default-src 'self'; "
+    "script-src 'self'; "
+    "style-src 'self'; "
+    "frame-ancestors 'none'; "
+    "base-uri 'none'; "
+    "form-action 'self'"
+)
+_CTRL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 STATIC_DIR = os.path.join(config.PRIVACY_DIR, "static")
 STATIC_WHITELIST = {
@@ -66,14 +78,26 @@ def _send_json(
     payload = guidance.wrap(obj) if wrap_guidance else obj
     body = json.dumps(payload, indent=1).encode("utf-8")
     handler.send_response(status_code)
-    handler.send_header("Content-Type", "application/json")
+    handler.send_header("Content-Type", "application/json; charset=utf-8")
+    handler.send_header("Content-Security-Policy", STRICT_CSP)
     handler.send_header("X-Content-Type-Options", "nosniff")
+    handler.send_header("Referrer-Policy", "no-referrer")
     handler.send_header("Cache-Control", "no-store")
     if extra_headers:
         for name, value in extra_headers:
             handler.send_header(name, value)
     handler.end_headers()
     handler.wfile.write(body)
+
+
+def _has_control_chars(obj: object) -> bool:
+    if isinstance(obj, str):
+        return bool(_CTRL_CHARS_RE.search(obj))
+    if isinstance(obj, list):
+        return any(_has_control_chars(x) for x in obj)
+    if isinstance(obj, dict):
+        return any(_has_control_chars(k) or _has_control_chars(v) for k, v in obj.items())
+    return False
 
 
 def _read_json_body(handler) -> tuple[dict | None, int, str | None]:
@@ -89,8 +113,17 @@ def _read_json_body(handler) -> tuple[dict | None, int, str | None]:
         length = int(raw_len)
     except ValueError:
         return None, 400, "invalid content-length"
-    if length < 0 or length > config.MAX_JSON_BODY_BYTES:
-        return None, 400, "request body too large"
+    if length < 0:
+        return None, 400, "invalid content-length"
+    if length > config.MAX_JSON_BODY_BYTES:
+        audit.append(
+            actor=getattr(handler, "_pg_actor", "anonymous"),
+            actor_role="anonymous",
+            event_type="oversized_request",
+            subject_user_id=None,
+            payload={"content_length": length},
+        )
+        return None, 413, "request body too large"
     if length == 0:
         return None, 400, "empty request body"
 
@@ -103,6 +136,8 @@ def _read_json_body(handler) -> tuple[dict | None, int, str | None]:
 
     if not isinstance(parsed, dict):
         return None, 400, "json object required"
+    if _has_control_chars(parsed):
+        return None, 400, "invalid control characters in request body"
     return parsed, 200, None
 
 
@@ -111,7 +146,7 @@ def _send_static_file(handler, filepath: str, content_type: str) -> None:
         data = fh.read()
     handler.send_response(200)
     handler.send_header("Content-Type", content_type)
-    handler.send_header("Content-Security-Policy", "default-src 'self'")
+    handler.send_header("Content-Security-Policy", STRICT_CSP)
     handler.send_header("X-Content-Type-Options", "nosniff")
     handler.send_header("Referrer-Policy", "no-referrer")
     handler.send_header("Cache-Control", "no-store")
@@ -150,13 +185,14 @@ def _set_access_mode(mode: str, actor: str, actor_role: str) -> str:
     return mode
 
 
-def _log_internal_error(exc: Exception) -> None:
+def _log_internal_error(exc: Exception, correlation_id: str | None = None) -> None:
     log_path = config.get_app_log_path()
     try:
         os.makedirs(os.path.dirname(log_path), exist_ok=True)
         tb = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+        cid_part = f" correlation_id={correlation_id}" if correlation_id else ""
         with open(log_path, "a", encoding="utf-8") as fh:
-            fh.write(f"{clock.real_now_iso()} ERROR unhandled_exception\n{tb}\n")
+            fh.write(f"{clock.real_now_iso()} ERROR unhandled_exception{cid_part}\n{tb}\n")
     except OSError:
         pass
 
@@ -175,8 +211,10 @@ def _handle_auth(handler, method: str, path: str, caller: dict) -> bool:
         status, resp, token = auth.login(username, password, caller["ip"])
         headers = []
         if token is not None:
+            is_https = handler.headers.get("X-Forwarded-Proto", "").lower() == "https" or os.environ.get("PG_HTTPS") == "1"
+            sec_flag = "; Secure" if is_https else ""
             headers.append(
-                ("Set-Cookie", f"pg_session={token}; HttpOnly; SameSite=Strict; Path=/")
+                ("Set-Cookie", f"pg_session={token}; HttpOnly; SameSite=Strict; Path=/{sec_flag}")
             )
         _send_json(handler, status, resp, extra_headers=headers)
         return True
@@ -871,7 +909,7 @@ def _handle_certificate_html(handler, path: str, caller: dict) -> bool:
     data = doc.encode("utf-8")
     handler.send_response(200)
     handler.send_header("Content-Type", "text/html; charset=utf-8")
-    handler.send_header("Content-Security-Policy", "default-src 'self'")
+    handler.send_header("Content-Security-Policy", STRICT_CSP)
     handler.send_header("X-Content-Type-Options", "nosniff")
     handler.send_header("Referrer-Policy", "no-referrer")
     handler.send_header("Cache-Control", "no-store")
@@ -1372,9 +1410,36 @@ def _compute_row_count(route_kind: str, status_code: int, obj: object) -> int | 
     return None
 
 
+def _check_csrf(handler, caller: dict) -> bool:
+    """Reject cross-origin state-changing governance POSTs when Origin or Referer mismatches Host."""
+    host = (handler.headers.get("Host") or "").strip().lower()
+    origin = (handler.headers.get("Origin") or "").strip()
+    referer = (handler.headers.get("Referer") or "").strip()
+    src = origin or referer
+    if src and host:
+        src_host = (urlparse(src).netloc or "").strip().lower()
+        if src_host and src_host != host:
+            audit.append(
+                actor=caller["actor"],
+                actor_role=caller["role"],
+                event_type="csrf_rejected",
+                subject_user_id=caller["user_id"],
+                payload={"origin_host": src_host, "expected_host": host, "path": urlparse(handler.path).path},
+            )
+            _send_json(handler, 403, {"error": "csrf_rejected", "message": "Cross-origin request rejected."})
+            return False
+    return True
+
+
 def dispatch(handler, method: str) -> bool:
     """Intercept HTTP requests for auth, governance, mode enforcement, and audit logging."""
     try:
+        try:
+            if getattr(handler, "connection", None) is not None:
+                handler.connection.settimeout(15.0)
+        except OSError:
+            pass
+
         parsed = urlparse(handler.path)
         path = parsed.path
 
@@ -1428,7 +1493,19 @@ def dispatch(handler, method: str) -> bool:
             )
             return True
 
-        caller = auth.resolve_caller(handler)
+        try:
+            caller = auth.resolve_caller(handler)
+        except Exception as exc:
+            if path.startswith("/api/governance/") or path.startswith("/auth/"):
+                raise
+            _log_internal_error(exc)
+            caller = {
+                "actor": "anonymous",
+                "role": "anonymous",
+                "user_id": None,
+                "authenticated": False,
+                "ip": handler.client_address[0] if handler.client_address else "unknown",
+            }
         handler._pg_actor = caller["actor"] if caller["authenticated"] else "anonymous"
         handler._pg_caller = caller
 
@@ -1439,6 +1516,11 @@ def dispatch(handler, method: str) -> bool:
             return True
 
         if path.startswith("/api/governance/"):
+            if method not in ("GET", "POST", "HEAD", "OPTIONS"):
+                _send_json(handler, 405, {"error": "method not allowed"})
+                return True
+            if method == "POST" and not _check_csrf(handler, caller):
+                return True
             if _handle_governance(handler, method, path, parsed.query, caller):
                 return True
             _send_json(handler, 404, {"error": "not found"})
@@ -1453,7 +1535,15 @@ def dispatch(handler, method: str) -> bool:
             _send_json(handler, 400, {"error": "invalid user id"}, wrap_guidance=False)
             return True
 
-        mode = _get_access_mode()
+        try:
+            mode = _get_access_mode()
+        except Exception as exc:
+            if route_kind == "marketing_send":
+                _log_internal_error(exc)
+                _send_json(handler, 503, {"error": "consent_check_unavailable"}, wrap_guidance=False)
+                return True
+            _log_internal_error(exc)
+            mode = "monitor"
         if mode == "enforce":
             allowed, deny_code, deny_msg = _is_seed_allowed(route_kind, target_user_id, caller)
             if not allowed:
@@ -1521,51 +1611,58 @@ def dispatch(handler, method: str) -> bool:
         )
 
         def audited_out(status_code: int, obj: object) -> None:
-            breach.record_access_event(
-                caller=caller,
-                method=method,
-                path=path,
-                query_table=query_table,
-                status_code=status_code,
-                body_obj=obj,
-            )
+            try:
+                breach.record_access_event(
+                    caller=caller,
+                    method=method,
+                    path=path,
+                    query_table=query_table,
+                    status_code=status_code,
+                    body_obj=obj,
+                )
+            except Exception:
+                pass
             original_out(status_code, obj)
             row_count = _compute_row_count(route_kind, status_code, obj)
-            audit.append(
-                actor=caller["actor"],
-                actor_role=caller["role"],
-                event_type="api_access",
-                subject_user_id=target_user_id,
-                payload={
-                    "authenticated": caller["authenticated"],
-                    "endpoint": path,
-                    "method": method,
-                    "requested_user_id": target_user_id,
-                    "row_count": row_count,
-                    "status": status_code,
-                    "mode": mode,
-                },
-            )
-            if route_kind == "marketing_send" and consent_check_res is not None and status_code == 200:
+            try:
                 audit.append(
                     actor=caller["actor"],
                     actor_role=caller["role"],
-                    event_type="consent_enforcement_allow",
+                    event_type="api_access",
                     subject_user_id=target_user_id,
                     payload={
-                        "purpose": "marketing_sms",
-                        "event_id": consent_check_res["event_id"],
+                        "authenticated": caller["authenticated"],
+                        "endpoint": path,
+                        "method": method,
+                        "requested_user_id": target_user_id,
+                        "row_count": row_count,
+                        "status": status_code,
                         "mode": mode,
                     },
                 )
+                if route_kind == "marketing_send" and consent_check_res is not None and status_code == 200:
+                    audit.append(
+                        actor=caller["actor"],
+                        actor_role=caller["role"],
+                        event_type="consent_enforcement_allow",
+                        subject_user_id=target_user_id,
+                        payload={
+                            "purpose": "marketing_sms",
+                            "event_id": consent_check_res["event_id"],
+                            "mode": mode,
+                        },
+                    )
+            except Exception:
+                pass
 
         handler.out = audited_out
         return False
     except Exception as exc:
-        _log_internal_error(exc)
+        cid = secrets.token_hex(8)
+        _log_internal_error(exc, correlation_id=cid)
         parsed_path = urlparse(handler.path).path
         if method == "POST" and parsed_path.startswith("/api/marketing/send/"):
             _send_json(handler, 503, {"error": "consent_check_unavailable"}, wrap_guidance=False)
             return True
-        _send_json(handler, 500, {"error": "internal error"}, wrap_guidance=False)
+        _send_json(handler, 500, {"error": "internal error", "correlation_id": cid}, wrap_guidance=False)
         return True

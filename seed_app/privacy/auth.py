@@ -17,13 +17,52 @@ _FAILED_ATTEMPTS: dict[tuple[str, str], list[float]] = {}
 GENERIC_LOGIN_ERROR = "invalid username or password"
 
 
-def _hash_password(password: str, salt: bytes) -> bytes:
-    return hashlib.pbkdf2_hmac(
+def _get_kdf_iterations() -> int:
+    if os.environ.get("PRIVACY_TEST_MODE") == "1":
+        raw = os.environ.get("PRIVACY_TEST_KDF_ITERATIONS")
+        if raw:
+            try:
+                val = int(raw)
+                if val >= 1:
+                    return val
+            except ValueError:
+                pass
+    return config.PBKDF2_ITERATIONS
+
+
+def is_test_kdf_override_active() -> bool:
+    return (
+        os.environ.get("PRIVACY_TEST_MODE") == "1"
+        and bool(os.environ.get("PRIVACY_TEST_KDF_ITERATIONS"))
+    )
+
+
+def _hash_password(password: str, salt: bytes, iterations: int | None = None) -> bytes:
+    iters = iterations if iterations is not None else _get_kdf_iterations()
+    digest = hashlib.pbkdf2_hmac(
         "sha256",
         password.encode("utf-8"),
         salt,
-        config.PBKDF2_ITERATIONS,
+        iters,
     )
+    return f"pbkdf2${iters}$".encode("ascii") + digest
+
+
+def _verify_stored_password(password: str, salt: bytes, stored_hash: bytes) -> bool:
+    if stored_hash.startswith(b"pbkdf2$"):
+        parts = stored_hash.split(b"$", 2)
+        if len(parts) == 3:
+            try:
+                iters = int(parts[1].decode("ascii"))
+                expected = parts[2]
+                candidate = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iters)
+                return hmac.compare_digest(candidate, expected)
+            except (ValueError, UnicodeDecodeError):
+                return False
+    candidate = hashlib.pbkdf2_hmac(
+        "sha256", password.encode("utf-8"), salt, config.PBKDF2_ITERATIONS
+    )
+    return hmac.compare_digest(candidate, stored_hash)
 
 
 def _hash_token(token: str) -> str:
@@ -83,27 +122,31 @@ def seed_demo_accounts(db_path: str | None = None) -> None:
 def _is_rate_limited(username: str, ip: str) -> bool:
     now_mono = time.monotonic()
     cutoff = now_mono - config.RATE_LIMIT_WINDOW_SECONDS
-    key = (username, ip)
     with _RATE_LOCK:
-        attempts = [t for t in _FAILED_ATTEMPTS.get(key, []) if t > cutoff]
-        _FAILED_ATTEMPTS[key] = attempts
-        return len(attempts) >= config.RATE_LIMIT_MAX_FAILURES
+        acct_attempts = [t for t in _FAILED_ATTEMPTS.get(("acct", username), []) if t > cutoff]
+        ip_attempts = [t for t in _FAILED_ATTEMPTS.get(("ip", ip), []) if t > cutoff]
+        _FAILED_ATTEMPTS[("acct", username)] = acct_attempts
+        _FAILED_ATTEMPTS[("ip", ip)] = ip_attempts
+        return (
+            len(acct_attempts) >= config.RATE_LIMIT_MAX_FAILURES
+            or len(ip_attempts) >= config.RATE_LIMIT_MAX_FAILURES * 3
+        )
 
 
 def _record_failure(username: str, ip: str) -> None:
     now_mono = time.monotonic()
     cutoff = now_mono - config.RATE_LIMIT_WINDOW_SECONDS
-    key = (username, ip)
     with _RATE_LOCK:
-        attempts = [t for t in _FAILED_ATTEMPTS.get(key, []) if t > cutoff]
-        attempts.append(now_mono)
-        _FAILED_ATTEMPTS[key] = attempts
+        for key in (("acct", username), ("ip", ip)):
+            attempts = [t for t in _FAILED_ATTEMPTS.get(key, []) if t > cutoff]
+            attempts.append(now_mono)
+            _FAILED_ATTEMPTS[key] = attempts
 
 
 def _clear_failures(username: str, ip: str) -> None:
-    key = (username, ip)
     with _RATE_LOCK:
-        _FAILED_ATTEMPTS.pop(key, None)
+        _FAILED_ATTEMPTS.pop(("acct", username), None)
+        _FAILED_ATTEMPTS.pop(("ip", ip), None)
 
 
 def clear_rate_limits() -> None:
@@ -134,6 +177,8 @@ def login(username: str, password: str, ip: str) -> tuple[int, dict, str | None]
         conn.close()
 
     if row is None:
+        # Constant-time mitigation: run KDF on dummy salt so unknown-user timing matches known-user
+        _hash_password(password, b"\x00" * config.SALT_BYTES)
         _record_failure(username, ip)
         audit.append(
             actor=f"{username}@{ip}",
@@ -155,8 +200,7 @@ def login(username: str, password: str, ip: str) -> tuple[int, dict, str | None]
         )
         return 401, {"error": GENERIC_LOGIN_ERROR}, None
 
-    candidate_hash = _hash_password(password, bytes(row["pw_salt"]))
-    if not hmac.compare_digest(candidate_hash, bytes(row["pw_hash"])):
+    if not _verify_stored_password(password, bytes(row["pw_salt"]), bytes(row["pw_hash"])):
         _record_failure(username, ip)
         audit.append(
             actor=f"{username}@{ip}",
@@ -179,6 +223,7 @@ def login(username: str, password: str, ip: str) -> tuple[int, dict, str | None]
     conn = db.get_connection()
     try:
         conn.execute("BEGIN IMMEDIATE")
+        conn.execute("DELETE FROM sessions WHERE account_id = ?", (row["id"],))
         conn.execute(
             """
             INSERT INTO sessions (token_hash, account_id, created_at, expires_at, ip)
@@ -340,8 +385,7 @@ def verify_password(username: str, password: str) -> bool:
         conn.close()
     if row is None or row["disabled"]:
         return False
-    candidate_hash = _hash_password(password, bytes(row["pw_salt"]))
-    return hmac.compare_digest(candidate_hash, bytes(row["pw_hash"]))
+    return _verify_stored_password(password, bytes(row["pw_salt"]), bytes(row["pw_hash"]))
 
 
 def logout(handler, caller: dict) -> dict:

@@ -25,18 +25,10 @@ import privacy
 
 class TempEnv:
     def __init__(self):
+        from _test_helpers import clone_seeded_env
         self.tmpdir = tempfile.mkdtemp(prefix="ps6_stage6_test_")
+        clone_seeded_env(self.tmpdir, with_baseline_consent=False)
         self.seed_dir = os.path.join(self.tmpdir, "seed_app")
-        shutil.copytree(
-            ORIG_SEED_APP_DIR,
-            self.seed_dir,
-            ignore=shutil.ignore_patterns("governance.db", ".audit_key", "__pycache__"),
-        )
-        subprocess.run(
-            [sys.executable, os.path.join(self.seed_dir, "seed.py")],
-            check=True,
-            stdout=subprocess.DEVNULL,
-        )
         self.shop_db = os.path.join(self.seed_dir, "shop.db")
         self.gov_db = os.path.join(self.tmpdir, "governance.db")
         self.audit_key = os.path.join(self.tmpdir, ".audit_key")
@@ -336,7 +328,7 @@ class Stage6BreachTests(unittest.TestCase):
 
             c_page, hdrs, _ = env.request("GET", "/breach")
             self.assertEqual(c_page, 200)
-            self.assertEqual(hdrs.get("Content-Security-Policy"), "default-src 'self'")
+            self.assertIn("default-src 'self'", hdrs.get("Content-Security-Policy", ""))
 
             with open(os.path.join(ORIG_SEED_APP_DIR, "privacy", "static", "breach.js"), "r", encoding="utf-8") as fh:
                 self.assertNotIn("innerHTML", fh.read())

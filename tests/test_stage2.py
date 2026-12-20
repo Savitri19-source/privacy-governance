@@ -462,7 +462,7 @@ class Stage2ConsentTests(unittest.TestCase):
     def test_15_static_whitelist_csp_and_no_innerhtml(self):
         s_page, hdrs, _, _ = self.request("GET", "/consent")
         self.assertEqual(s_page, 200)
-        self.assertEqual(hdrs.get("Content-Security-Policy"), "default-src 'self'")
+        self.assertIn("default-src 'self'", hdrs.get("Content-Security-Policy", ""))
         self.assertEqual(hdrs.get("X-Content-Type-Options"), "nosniff")
         self.assertEqual(hdrs.get("Referrer-Policy"), "no-referrer")
 

@@ -228,6 +228,15 @@ LIMITATIONS = [
             "and requires calibration on real production traffic."
         ),
     },
+    {
+        "id": "stdlib_http_server_limits",
+        "title": "Standard-library HTTP server limits",
+        "description": (
+            "Python's ThreadingHTTPServer does not terminate TLS natively and uses a "
+            "thread-per-connection model; production deployments should place it behind "
+            "a TLS-terminating reverse proxy with connection and rate limits."
+        ),
+    },
 ]
 
 

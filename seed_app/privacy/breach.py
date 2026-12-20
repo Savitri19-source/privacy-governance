@@ -137,13 +137,27 @@ def _compute_baseline_from_file(access_log_path: str | None = None) -> tuple[dic
     return {"actors": actors_stats, "pooled": _stats(pooled_vals)}, line_count, h.hexdigest()
 
 
+_BASELINE_CACHE: dict[tuple[str, int, int, int], dict] = {}
+
+
 def ensure_baseline_snapshot(access_log_path: str | None = None) -> dict:
     """Freeze the R3 baseline into governance.db once at startup if not already snapshotted."""
+    gov_path = os.path.realpath(config.get_governance_db_path())
+    cache_key = None
+    if access_log_path is None and os.path.exists(gov_path):
+        st = os.stat(gov_path)
+        cache_key = (gov_path, st.st_ino, st.st_mtime_ns, st.st_size)
+        if cache_key in _BASELINE_CACHE:
+            return _BASELINE_CACHE[cache_key]
     conn = db.get_connection()
     try:
         row = conn.execute("SELECT baseline_json FROM baseline_snapshot WHERE id = 1").fetchone()
         if row is not None:
-            return json.loads(row["baseline_json"])
+            res = json.loads(row["baseline_json"])
+            if access_log_path is None and os.path.exists(gov_path):
+                st2 = os.stat(gov_path)
+                _BASELINE_CACHE[(gov_path, st2.st_ino, st2.st_mtime_ns, st2.st_size)] = res
+            return res
         baseline, line_count, sha = _compute_baseline_from_file(access_log_path)
         now_iso = clock.real_now_iso()
         conn.execute("BEGIN IMMEDIATE")
@@ -155,6 +169,9 @@ def ensure_baseline_snapshot(access_log_path: str | None = None) -> dict:
             (line_count, sha, json.dumps(baseline, sort_keys=True, separators=(",", ":")), now_iso),
         )
         conn.commit()
+        if access_log_path is None and os.path.exists(gov_path):
+            st2 = os.stat(gov_path)
+            _BASELINE_CACHE[(gov_path, st2.st_ino, st2.st_mtime_ns, st2.st_size)] = baseline
         return baseline
     except Exception:
         if conn.in_transaction:

@@ -11,6 +11,7 @@ def get_connection(db_path: str | None = None) -> sqlite3.Connection:
     path = db_path or config.get_governance_db_path()
     conn = sqlite3.connect(path, timeout=30.0, isolation_level=None)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout=5000")
     conn.execute("PRAGMA foreign_keys=ON")
     return conn
 

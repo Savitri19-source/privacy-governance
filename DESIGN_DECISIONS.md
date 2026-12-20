@@ -242,3 +242,10 @@
 - **Pseudonymous Person View & Customer Self-View:** DPO/Admin person lookup accepts `user_id` only (rejecting names/emails/phones with 400); customers use `/api/governance/dashboard/my-privacy` bound strictly to their session `user_id` (no `user_id` param accepted).
 - **Per-Widget Provenance, Shared Nav & Additive Indexes:** Every summary block lists its source tables (`provenance`), one shared `nav.js`/`nav.css` replaces ad-hoc links across all 6 pages with `/dashboard` first, and additive `CREATE INDEX IF NOT EXISTS` statements keep queries fast on low-end devices.
 - **Honest Limits:** Live updates have up to ~5s polling delay, merged timeline ordering relies on clock consistency, simulated items are flagged `SIMULATED`, and demo-clock offsets shift timestamps into simulated time.
+
+## Stage 8: Hardening, Edge Cases & Test Speed
+- **Threat Model:** Assets are synthetic PII in `shop.db`/`logs/`/`data/`, the HMAC `.audit_key`, and tamper-evident records in `governance.db`. Mitigations cover brute-force throttling, session rotation, CSRF Origin/Host checks, strict CSP, `413` body caps, control-char rejection, parameterised SQL, and correlation-ID error responses.
+- **Stdlib `http.server` Limits:** `ThreadingHTTPServer` lacks native TLS and uses thread-per-connection; socket timeouts (`15s`) mitigate stalled clients, but production requires a reverse proxy.
+- **MONITOR-Mode Exposure:** Legacy seed endpoints remain callable without login in `monitor` mode by design so baseline observation works; `enforce` mode gates all routes.
+- **Test-Speed Override:** `PRIVACY_TEST_MODE=1` + `PRIVACY_TEST_KDF_ITERATIONS` lowers PBKDF2 iterations only in tests (production stays `200,000`), and `tests/_test_helpers.py` caches one seeded template per test run.
+- **Bugs Found & Fixed:** (1) `hooks.py` returned `400` instead of `413` on oversized JSON bodies. (2) `auth.py` did not rotate old sessions on new login. (3) `hooks.py` lacked CSRF Origin/Host checks, full strict CSP on API responses, and `correlation_id` on 500s. (4) `db.py` lacked explicit `PRAGMA busy_timeout=5000`.

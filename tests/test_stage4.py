@@ -53,18 +53,10 @@ def _snapshot_hashes(seed_dir):
 
 class TempEnv:
     def __init__(self, start_server=True):
+        from _test_helpers import clone_seeded_env
         self.tmpdir = tempfile.mkdtemp(prefix="ps6_stage4_test_")
+        clone_seeded_env(self.tmpdir, with_baseline_consent=True)
         self.seed_dir = os.path.join(self.tmpdir, "seed_app")
-        shutil.copytree(
-            ORIG_SEED_APP_DIR,
-            self.seed_dir,
-            ignore=shutil.ignore_patterns("governance.db", ".audit_key", "__pycache__"),
-        )
-        subprocess.run(
-            [sys.executable, os.path.join(self.seed_dir, "seed.py")],
-            check=True,
-            stdout=subprocess.DEVNULL,
-        )
         self.shop_db = os.path.join(self.seed_dir, "shop.db")
         self.gov_db = os.path.join(self.tmpdir, "governance.db")
         self.audit_key = os.path.join(self.tmpdir, ".audit_key")
@@ -95,9 +87,6 @@ class TempEnv:
         privacy.discovery.clear_rate_limits()
         privacy.erasure.clear_rate_limits()
         privacy.consent.clear_rate_limits()
-        privacy.init()
-        from privacy import seed_consent
-        seed_consent.seed_baseline()
 
         if self.start_server:
             self.start()
@@ -830,7 +819,7 @@ class Stage4ErasureTests(unittest.TestCase):
         with TempEnv() as env:
             code, hdrs, html_body = env.request("GET", "/erasure")
             self.assertEqual(code, 200)
-            self.assertEqual(hdrs.get("Content-Security-Policy"), "default-src 'self'")
+            self.assertIn("default-src 'self'", hdrs.get("Content-Security-Policy", ""))
 
             js_path = os.path.join(ORIG_SEED_APP_DIR, "privacy", "static", "erasure.js")
             with open(js_path, "r", encoding="utf-8") as fh:
@@ -866,7 +855,7 @@ class Stage4ErasureTests(unittest.TestCase):
                 "GET", f"/erasure/certificate/{cid}", headers={"Authorization": f"Bearer {tok}"}
             )
             self.assertEqual(code, 200)
-            self.assertEqual(chdrs.get("Content-Security-Policy"), "default-src 'self'")
+            self.assertIn("default-src 'self'", chdrs.get("Content-Security-Policy", ""))
             self.assertNotIn("<script>alert(1)</script>", cert_html)
             self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", cert_html)
 
