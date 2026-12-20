@@ -2,7 +2,7 @@
 
 import os
 
-from . import auth, breach, breach_config, consent, db, discovery, erasure, hooks, identity, notifications, policy, restore, retention, scheduler, verify
+from . import auth, breach, breach_config, consent, dashboard, db, discovery, erasure, hooks, identity, notifications, policy, rationale, restore, retention, scheduler, verify
 
 
 def init() -> None:
@@ -30,4 +30,6 @@ __all__ = [
     "scheduler",
     "breach",
     "breach_config",
+    "dashboard",
+    "rationale",
 ]

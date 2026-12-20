@@ -1,0 +1,33 @@
+.pg-shared-nav {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.pg-shared-nav a {
+  color: #d0d7de;
+  text-decoration: none;
+  font-size: 0.88rem;
+  padding: 4px 9px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+}
+
+.pg-shared-nav a:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.pg-shared-nav a[aria-current="page"] {
+  background: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+  font-weight: 600;
+  border-color: rgba(255, 255, 255, 0.35);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}

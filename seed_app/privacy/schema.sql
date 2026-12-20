@@ -703,3 +703,9 @@ BEFORE DELETE ON baseline_snapshot
 BEGIN
     SELECT RAISE(ABORT, 'baseline_snapshot is immutable');
 END;
+
+CREATE INDEX IF NOT EXISTS idx_erasure_runs_status ON erasure_runs(status);
+CREATE INDEX IF NOT EXISTS idx_retention_schedules_status ON retention_schedules(status);
+CREATE INDEX IF NOT EXISTS idx_notifications_outbox_sched ON notifications_outbox(schedule_id);
+CREATE INDEX IF NOT EXISTS idx_incidents_last_seen ON incidents(last_seen);
+CREATE INDEX IF NOT EXISTS idx_incident_alerts_user ON incident_alerts(user_id);

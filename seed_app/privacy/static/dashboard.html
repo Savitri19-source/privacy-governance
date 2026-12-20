@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy Governance Dashboard</title>
+  <link rel="stylesheet" href="/static/nav.css">
+  <link rel="stylesheet" href="/static/dashboard.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div>
+        <h1>Privacy Governance Dashboard</h1>
+        <p class="subtitle">Unified read-only view across consent, erasure, retention, breach detection, and audit</p>
+      </div>
+      <div id="user-bar" class="user-bar hidden">
+        <span id="user-identity" class="badge"></span>
+        <button id="logout-btn" type="button" class="btn">Log out</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="guidance-banner" role="note">
+      <span id="disclaimer-text">Guidance only - not legal advice or a statement of legal compliance.</span>
+      <span id="clock-chip" class="badge sim-badge hidden"></span>
+    </div>
+    <div id="conn-banner" class="banner hidden" role="status" aria-live="polite"></div>
+
+    <section id="login-section" class="card">
+      <h2>Sign in</h2>
+      <p class="muted">DPO/Admin (e.g. <code>dpo1</code>, <code>admin1</code>) or Customer (<code>cust_402</code>).</p>
+      <form id="login-form" class="login-form">
+        <label for="username">Username</label>
+        <input id="username" name="username" type="text" value="dpo1" autocomplete="username" required>
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+        <button type="submit" class="btn btn-primary">Sign in</button>
+      </form>
+    </section>
+
+    <div id="customer-view" class="hidden">
+      <section class="card">
+        <h2>My Privacy Summary</h2>
+        <p id="my-privacy-meta" class="muted"></p>
+        <h3>Consent States</h3>
+        <ul id="my-consent-list"></ul>
+        <h3>Retention Status &amp; Simulated Notices</h3>
+        <p id="my-retention-text"></p>
+        <ul id="my-notices-list"></ul>
+        <h3>Simulated Breach Alerts</h3>
+        <ul id="my-alerts-list"></ul>
+        <h3>Erasure History</h3>
+        <ul id="my-erasure-list"></ul>
+      </section>
+    </div>
+
+    <div id="dpo-view" class="hidden">
+      <div class="toolbar-row">
+        <button id="refresh-now-btn" type="button" class="btn btn-primary">Refresh now</button>
+        <span id="poll-status" class="muted">Live polling every 5s</span>
+      </div>
+
+      <section id="attention-strip" class="card" aria-label="Needs attention">
+        <h2>Needs Attention</h2>
+        <ul id="attention-list" class="attention-list"></ul>
+      </section>
+
+      <div class="cards-grid">
+        <section class="card" aria-label="Consent states">
+          <div class="card-head">
+            <h2>Consent States</h2>
+            <span id="consent-updated" class="muted small"></span>
+          </div>
+          <div id="consent-bars"></div>
+          <form id="person-lookup-form" class="inline-form">
+            <label for="lookup-uid">Person lookup (user_id only)</label>
+            <input id="lookup-uid" type="text" placeholder="user_402" required>
+            <button type="submit" class="btn">Lookup</button>
+          </form>
+          <pre id="person-lookup-result" class="result-box hidden"></pre>
+          <p id="consent-source" class="provenance"></p>
+        </section>
+
+        <section class="card" aria-label="Erasure history">
+          <div class="card-head">
+            <h2>Erasure History</h2>
+            <span id="erasure-updated" class="muted small"></span>
+          </div>
+          <p id="erasure-counts" class="muted"></p>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Run</th><th>User</th><th>Mode</th><th>Status</th><th>Cert</th></tr></thead>
+              <tbody id="erasure-body"></tbody>
+            </table>
+          </div>
+          <p id="erasure-source" class="provenance"></p>
+        </section>
+
+        <section class="card" aria-label="Retention">
+          <div class="card-head">
+            <h2>Retention</h2>
+            <span id="retention-updated" class="muted small"></span>
+          </div>
+          <ul id="retention-stats"></ul>
+          <p id="retention-source" class="provenance"></p>
+        </section>
+
+        <section class="card" aria-label="Incidents">
+          <div class="card-head">
+            <h2>Incidents</h2>
+            <span id="incidents-updated" class="muted small"></span>
+          </div>
+          <p id="incidents-counts" class="muted"></p>
+          <ul id="incidents-list"></ul>
+          <p><a href="/breach">Open Breach Response &rarr;</a></p>
+          <p id="incidents-source" class="provenance"></p>
+        </section>
+      </div>
+
+      <section class="card" aria-label="Unified privacy timeline">
+        <div class="card-head">
+          <h2>Unified Privacy Timeline</h2>
+          <div class="inline-form">
+            <select id="tl-type" aria-label="Filter timeline type">
+              <option value="">All types</option>
+              <option value="audit">audit</option>
+              <option value="consent">consent</option>
+              <option value="erasure">erasure</option>
+              <option value="retention">retention</option>
+              <option value="incident">incident</option>
+            </select>
+            <input id="tl-uid" type="text" placeholder="Filter user_id (e.g. user_402)" aria-label="Filter user_id">
+            <button id="tl-filter-btn" type="button" class="btn">Filter</button>
+          </div>
+        </div>
+        <ul id="timeline-list" class="timeline-list"></ul>
+        <button id="tl-more-btn" type="button" class="btn hidden">Load more</button>
+      </section>
+
+      <section id="audit" class="card" aria-label="Audit verification">
+        <div class="card-head">
+          <h2>Audit Chain Verification</h2>
+          <button id="verify-audit-btn" type="button" class="btn btn-primary">Verify audit chain now</button>
+        </div>
+        <div id="audit-fail-banner" class="banner error hidden" role="alert"></div>
+        <p id="audit-summary" class="muted"></p>
+        <div class="inline-form">
+          <code id="audit-head-hash" class="hash-box"></code>
+          <button id="copy-hash-btn" type="button" class="btn">Copy head hash</button>
+        </div>
+        <p id="audit-limitation" class="muted small"></p>
+      </section>
+
+      <section class="card" aria-label="Limitations">
+        <h2>What This Tool Cannot Cover</h2>
+        <div id="limitations-groups"></div>
+      </section>
+
+      <section class="card" aria-label="Design rationale">
+        <h2>Why This Design</h2>
+        <div id="rationale-list"></div>
+      </section>
+    </div>
+  </main>
+
+  <script src="/static/nav.js"></script>
+  <script src="/static/dashboard.js"></script>
+</body>
+</html>

@@ -6,10 +6,14 @@ import os
 import traceback
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import audit, auth, breach, breach_config, clock, config, consent, db, discovery, erasure, guidance, notifications, retention, scheduler
+from . import audit, auth, breach, breach_config, clock, config, consent, dashboard, db, discovery, erasure, guidance, notifications, retention, scheduler
 
 STATIC_DIR = os.path.join(config.PRIVACY_DIR, "static")
 STATIC_WHITELIST = {
+    "nav.js": "application/javascript; charset=utf-8",
+    "nav.css": "text/css; charset=utf-8",
+    "dashboard.js": "application/javascript; charset=utf-8",
+    "dashboard.css": "text/css; charset=utf-8",
     "consent.js": "application/javascript; charset=utf-8",
     "consent.css": "text/css; charset=utf-8",
     "lineage.js": "application/javascript; charset=utf-8",
@@ -49,15 +53,16 @@ def _send_json(
     caller = getattr(handler, "_pg_caller", None)
     if caller is not None:
         parsed = urlparse(handler.path)
-        qt = parse_qs(parsed.query).get("table", [None])[0] if parsed.path == "/api/admin/export" else None
-        breach.record_access_event(
-            caller=caller,
-            method=getattr(handler, "command", "GET"),
-            path=parsed.path,
-            query_table=qt,
-            status_code=status_code,
-            body_obj=obj,
-        )
+        if not parsed.path.startswith("/api/governance/dashboard/"):
+            qt = parse_qs(parsed.query).get("table", [None])[0] if parsed.path == "/api/admin/export" else None
+            breach.record_access_event(
+                caller=caller,
+                method=getattr(handler, "command", "GET"),
+                path=parsed.path,
+                query_table=qt,
+                status_code=status_code,
+                body_obj=obj,
+            )
     payload = guidance.wrap(obj) if wrap_guidance else obj
     body = json.dumps(payload, indent=1).encode("utf-8")
     handler.send_response(status_code)
@@ -332,6 +337,9 @@ def _handle_governance(handler, method: str, path: str, query_str: str, caller: 
 
     if path.startswith("/api/governance/breach/"):
         return _handle_breach(handler, method, path, query_str, caller)
+
+    if path.startswith("/api/governance/dashboard/"):
+        return _handle_dashboard(handler, method, path, query_str, caller)
 
     return False
 
@@ -1227,6 +1235,95 @@ def _handle_breach(handler, method: str, path: str, query_str: str, caller: dict
     return False
 
 
+def _handle_dashboard(handler, method: str, path: str, query_str: str, caller: dict) -> bool:
+    if method != "GET":
+        return False
+    if not caller["authenticated"]:
+        _send_json(handler, 401, {"error": "authentication required"})
+        return True
+
+    qs = parse_qs(query_str, keep_blank_values=False)
+
+    if path == "/api/governance/dashboard/my-privacy":
+        if caller["role"] != "customer":
+            _send_json(handler, 403, {"error": "forbidden"})
+            return True
+        if "user_id" in qs:
+            _send_json(handler, 400, {"error": "user_id parameter is not allowed"})
+            return True
+        _send_json(handler, 200, dashboard.get_my_privacy(caller["user_id"]))
+        return True
+
+    if caller["role"] not in ("dpo", "admin"):
+        _send_json(handler, 403, {"error": "forbidden"})
+        return True
+
+    if path == "/api/governance/dashboard/version":
+        _send_json(handler, 200, dashboard.get_version())
+        return True
+
+    if path == "/api/governance/dashboard/summary":
+        _send_json(handler, 200, dashboard.get_summary())
+        return True
+
+    if path == "/api/governance/dashboard/consent":
+        uid = qs.get("user_id", [None])[0]
+        if not uid:
+            _send_json(handler, 400, {"error": "user_id is required"})
+            return True
+        try:
+            limit = int(qs.get("limit", ["50"])[0])
+        except ValueError:
+            _send_json(handler, 400, {"error": "limit must be an integer"})
+            return True
+        code, resp = dashboard.get_person_consent(uid, limit=limit)
+        _send_json(handler, code, resp)
+        return True
+
+    if path == "/api/governance/dashboard/consent/purposes":
+        _send_json(handler, 200, {"purposes": consent.get_purposes(), "source": ["consent_purposes", "field_registry"]})
+        return True
+
+    if path == "/api/governance/dashboard/erasures":
+        try:
+            page = int(qs.get("page", ["1"])[0])
+        except ValueError:
+            _send_json(handler, 400, {"error": "page must be an integer"})
+            return True
+        _send_json(handler, 200, dashboard.get_erasures(page=page))
+        return True
+
+    if path == "/api/governance/dashboard/timeline":
+        try:
+            limit = int(qs.get("limit", ["50"])[0])
+        except ValueError:
+            _send_json(handler, 400, {"error": "limit must be an integer"})
+            return True
+        before = qs.get("before", [None])[0]
+        ev_type = qs.get("type", [None])[0]
+        uid = qs.get("user_id", [None])[0]
+        try:
+            res = dashboard.get_timeline(limit=limit, before=before, ev_type=ev_type, user_id=uid)
+            _send_json(handler, 200, res)
+        except ValueError as exc:
+            _send_json(handler, 400, {"error": str(exc)})
+        return True
+
+    if path == "/api/governance/dashboard/audit":
+        _send_json(handler, 200, dashboard.get_audit_status())
+        return True
+
+    if path == "/api/governance/dashboard/limitations":
+        _send_json(handler, 200, dashboard.get_limitations_grouped())
+        return True
+
+    if path == "/api/governance/dashboard/rationale":
+        _send_json(handler, 200, dashboard.get_rationale())
+        return True
+
+    return False
+
+
 def _match_seed_route(method: str, path: str) -> tuple[str, str | None] | None:
     parts = [unquote(seg) for seg in path.strip("/").split("/") if seg]
     if method == "GET":
@@ -1308,6 +1405,12 @@ def dispatch(handler, method: str) -> bool:
         if method == "GET" and path == "/breach":
             _send_static_file(
                 handler, os.path.join(STATIC_DIR, "breach.html"), "text/html; charset=utf-8"
+            )
+            return True
+
+        if method == "GET" and path == "/dashboard":
+            _send_static_file(
+                handler, os.path.join(STATIC_DIR, "dashboard.html"), "text/html; charset=utf-8"
             )
             return True
 
